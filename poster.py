@@ -94,7 +94,12 @@ def send(links):
 def main():
     sent = load_sent()
     links = fetch_links()
+    
+    print(f"تعداد کل لینک‌های پیدا شده در کانال منبع: {len(links)}")
+    print(f"تعداد لینک‌هایی که قبلا فرستادیم: {len(sent)}")
+    
     new = [l for l in links if l not in sent]
+    print(f"تعداد لینک‌های جدید برای ارسال: {len(new)}")
 
     if not new:
         print("پروکسی جدیدی نبود.")
