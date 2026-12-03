@@ -10,8 +10,9 @@ CHANNEL_ID = os.environ["CHANNEL_ID"]
 
 SOURCE = "iRoProxy"
 JOIN_URL = "https://t.me/proxy_caspian"
-STATE_FILE = "sent.json"
+STATE_FILE = "sent_posts.json"
 MAX_PER_POST = 17
+MAX_POSTS_PER_RUN = 3
 
 TEXT = """<a href="https://t.me/proxy_caspian">⚡️ PROXY | پروکسی کاسپین</a>
 ⚡️ <b>پروکسی‌های پرسرعت و ضد فیلتر کاسپین</b>
@@ -24,16 +25,19 @@ TEXT = """<a href="https://t.me/proxy_caspian">⚡️ PROXY | پروکسی کا�
 
 🆔 @proxy_caspian"""
 
+
 def load_sent():
     try:
         with open(STATE_FILE, encoding="utf-8") as f:
             return json.load(f)
     except Exception:
-        return []
+        return None  # اولین اجرا
 
-def save_sent(sent):
+
+def save_sent(ids):
     with open(STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump(sent[-1000:], f, ensure_ascii=False, indent=0)
+        json.dump(sorted(ids)[-2000:], f)
+
 
 def normalize(link):
     link = html.unescape(link.strip())
@@ -46,47 +50,45 @@ def normalize(link):
         return None
     return f"https://t.me/proxy?server={server}&port={port}&secret={secret}"
 
-def fetch_links():
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-    urls = [f"https://t.me/s/{SOURCE}", f"https://telegram.me/s/{SOURCE}"]
-    for url in urls:
+
+def fetch_posts():
+    r = requests.get(
+        f"https://t.me/s/{SOURCE}",
+        timeout=30,
+        headers={"User-Agent": "Mozilla/5.0"},
+    )
+    r.raise_for_status()
+    text = html.unescape(r.text)
+    # جدا کردن هر پست بر اساس شماره پیام
+    parts = re.split(r'data-post="[^"]*/(\d+)"', text)
+    posts = []
+    seen = set()
+    for i in range(1, len(parts) - 1, 2):
         try:
-            r = requests.get(url, headers=headers, timeout=30)
-            print(f"Fetch {url} -> {r.status_code} len={len(r.text)}")
-            if r.status_code != 200:
-                continue
-            text = html.unescape(r.text)
-            raw = re.findall(r'(?:tg://proxy|https?://t\.me/proxy)\?[^\s"\'<>]+', text)
-            print(f"raw matches in {url}: {len(raw)}")
-            if raw:
-                for s in raw[:3]:
-                    print(f"sample: {s[:150]}")
-                links = []
-                for item in raw:
-                    n = normalize(item)
-                    if n and n not in links:
-                        links.append(n)
-                print(f"normalized: {len(links)}")
-                if links:
-                    return links
-            else:
-                # کمک برای دیباگ
-                low = text.lower()
-                if "proxy" in low:
-                    idx = low.find("proxy")
-                    print("snippet:", text[max(0, idx-200):idx+500][:800])
-                else:
-                    print("word 'proxy' not found in page")
-        except Exception as e:
-            print(f"Error {url}: {e}")
-    return []
+            mid = int(parts[i])
+        except ValueError:
+            continue
+        if mid in seen:
+            continue
+        seen.add(mid)
+        chunk = parts[i + 1]
+        raw = re.findall(r'(?:tg://proxy|https?://t\.me/proxy)\?[^\s"\'<>]+', chunk)
+        links = []
+        for item in raw:
+            n = normalize(item)
+            if n and n not in links:
+                links.append(n)
+        posts.append((mid, links))
+    return posts
+
 
 def build_keyboard(links):
-    buttons = [{"text": f"Connect {i+1}", "url": u} for i, u in enumerate(links)]
-    rows = [buttons[:2]] + [buttons[i:i+3] for i in range(2, len(buttons), 3)]
-    rows = [r for r in rows if r]
+    buttons = [{"text": f"Connect {i + 1}", "url": u} for i, u in enumerate(links)]
+    rows = [buttons[:2]] + [buttons[i:i + 3] for i in range(2, len(buttons), 3)]
+    rows = [row for row in rows if row]
     rows.append([{"text": "⚡️ عضویت در کانال کاسپین ⚡️", "url": JOIN_URL}])
     return {"inline_keyboard": rows}
+
 
 def send(links):
     r = requests.post(
@@ -97,26 +99,52 @@ def send(links):
             "parse_mode": "HTML",
             "disable_web_page_preview": True,
             "reply_markup": build_keyboard(links),
-        }, timeout=30)
+        },
+        timeout=30,
+    )
     data = r.json()
     if not data.get("ok"):
         raise SystemExit(f"Telegram error: {data}")
 
+
 def main():
+    posts = fetch_posts()
+    print(f"تعداد پست‌های دیده‌شده در صفحه منبع: {len(posts)}")
+
     sent = load_sent()
-    links = fetch_links()
-    print(f"تعداد کل لینک‌های پیدا شده در کانال منبع: {len(links)}")
-    print(f"تعداد لینک‌هایی که قبلا فرستادیم: {len(sent)}")
-    new = [l for l in links if l not in sent]
-    print(f"تعداد لینک‌های جدید برای ارسال: {len(new)}")
-    if not new:
-        print("پروکسی جدیدی نبود.")
+
+    # اولین اجرا: همه پست‌های فعلی خط پایه می‌شن، ولی جدیدترین پست دارای پروکسی یک بار ارسال می‌شه
+    if sent is None:
+        sent = {mid for mid, _ in posts}
+        with_links = [(mid, links) for mid, links in posts if links]
+        if with_links:
+            mid, links = with_links[-1]
+            send(links[:MAX_PER_POST])
+            print(f"پست {mid} با {min(len(links), MAX_PER_POST)} پروکسی ارسال شد.")
+        save_sent(sent)
         return
-    to_post = new[-MAX_PER_POST:]
-    send(to_post)
-    print(f"{len(to_post)} پروکسی فرستاده شد.")
-    sent.extend(new)
+
+    sent = set(sent)
+    new_posts = [(mid, links) for mid, links in posts if mid not in sent]
+    print(f"پست‌های جدید در منبع: {len(new_posts)}")
+
+    posted = 0
+    for mid, links in new_posts:
+        if not links:
+            sent.add(mid)  # پست بدون پروکسی؛ فقط ثبتش کن
+            continue
+        if posted >= MAX_POSTS_PER_RUN:
+            break  # بقیه برای اجرای بعدی می‌مونن
+        send(links[:MAX_PER_POST])
+        posted += 1
+        sent.add(mid)
+        print(f"پست {mid} با {min(len(links), MAX_PER_POST)} پروکسی ارسال شد.")
+
+    if posted == 0:
+        print("پست جدیدی برای ارسال نبود.")
+
     save_sent(sent)
+
 
 if __name__ == "__main__":
     main()
