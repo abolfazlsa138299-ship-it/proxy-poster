@@ -8,9 +8,9 @@ from urllib.parse import urlparse, parse_qs
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 CHANNEL_ID = os.environ["CHANNEL_ID"]
 
-SOURCE = "iRoProxy"
+SOURCE = "PinkProxy"
 JOIN_URL = "https://t.me/proxy_caspian"
-STATE_FILE = "sent_posts.json"
+STATE_FILE = "sent_pink.json"
 MAX_PER_POST = 17
 MAX_POSTS_PER_RUN = 3
 
