@@ -10,9 +10,8 @@ BOT_TOKEN = os.environ["BOT_TOKEN"]
 VIP_CHANNEL_ID = "-1005629553208"
 
 SOURCE = "FreakConfig"
-STATE_FILE = "config_sent.json"
+STATE_FILE = "config_last_post.json"
 SUB_FILE = "vip_sub.txt"
-MAX_PER_POST = 3
 
 FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
 
@@ -21,17 +20,17 @@ def fa_num(n):
     return "".join(FA_DIGITS[int(d)] for d in str(n))
 
 
-def load_sent():
+def load_state():
     try:
         with open(STATE_FILE, encoding="utf-8") as f:
             return json.load(f)
     except Exception:
-        return []
+        return None  # اولین اجرا
 
 
-def save_sent(sent):
+def save_state(data):
     with open(STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump(sent[-2000:], f, ensure_ascii=False)
+        json.dump(data, f, ensure_ascii=False)
 
 
 def rename_config(link, n):
@@ -49,7 +48,7 @@ def rename_config(link, n):
     return base + "#" + quote(name, safe="")
 
 
-def fetch_configs():
+def fetch_posts():
     r = requests.get(
         f"https://t.me/s/{SOURCE}",
         timeout=30,
@@ -57,13 +56,26 @@ def fetch_configs():
     )
     r.raise_for_status()
     text = html.unescape(r.text)
-    raw = re.findall(r'(?:vless|vmess|trojan|ss)://[^\s"\'<>]+', text)
-    out = []
-    for c in raw:
-        c = c.rstrip(".,")
-        if c not in out:
-            out.append(c)
-    return out
+    parts = re.split(r'data-post="[^"]*/(\d+)"', text)
+    posts = []
+    seen = set()
+    for i in range(1, len(parts) - 1, 2):
+        try:
+            mid = int(parts[i])
+        except ValueError:
+            continue
+        if mid in seen:
+            continue
+        seen.add(mid)
+        chunk = parts[i + 1]
+        raw = re.findall(r'(?:vless|vmess|trojan|ss)://[^\s"\'<>]+', chunk)
+        links = []
+        for c in raw:
+            c = c.rstrip(".,")
+            if c not in links:
+                links.append(c)
+        posts.append((mid, links))
+    return posts
 
 
 def build_text(items):
@@ -102,42 +114,60 @@ def send_post(text):
         raise SystemExit(f"Telegram error: {data}")
 
 
-def main():
-    sent = load_sent()
-    configs = fetch_configs()
-    print(f"تعداد کل کانفیگ‌های منبع: {len(configs)}")
-
-    new = [c for c in configs if c not in sent]
-    print(f"کانفیگ جدید: {len(new)}")
-
-    if not new:
-        print("کانفیگ جدیدی نبود.")
-        return
-
+def sub_count():
     try:
         with open(SUB_FILE, encoding="utf-8") as f:
-            existing = [l for l in f.read().splitlines() if l.strip()]
-        counter = len(existing) + 1
+            return len([l for l in f.read().splitlines() if l.strip()])
     except Exception:
-        counter = 1
+        return 0
 
-    renamed = []
-    for c in new:
-        renamed.append((counter, rename_config(c, counter)))
-        counter += 1
 
-    for i in range(0, len(renamed), MAX_PER_POST):
-        chunk = renamed[i : i + MAX_PER_POST]
-        send_post(build_text(chunk))
-        print(f"پست با {len(chunk)} کانفیگ ارسال شد.")
-
+def append_sub(cfgs):
     with open(SUB_FILE, "a", encoding="utf-8") as f:
-        for _, cfg in renamed:
+        for cfg in cfgs:
             f.write(cfg + "\n")
 
-    sent.extend(new)
-    save_sent(sent)
-    print(f"مجموع {len(renamed)} کانفیگ اضافه شد.")
+
+def main():
+    posts = fetch_posts()
+    with_links = [(mid, links) for mid, links in posts if links]
+    print(f"پست‌های دارای کانفیگ در منبع: {len(with_links)}")
+
+    if not with_links:
+        print("هیچ پست کانفیگی پیدا نشد.")
+        return
+
+    latest_id, latest_links = with_links[-1]
+    state = load_state()
+
+    # اولین اجرا: فقط آخرین پست را بفرست و شماره‌اش را ثبت کن
+    if state is None:
+        counter = sub_count() + 1
+        renamed = []
+        for c in latest_links:
+            renamed.append((counter, rename_config(c, counter)))
+            counter += 1
+        send_post(build_text(renamed))
+        append_sub([cfg for _, cfg in renamed])
+        save_state({"last_post": latest_id})
+        print(f"پست {latest_id} با {len(renamed)} کانفیگ ارسال شد.")
+        return
+
+    # اجراهای بعدی: اگر پست جدیدتر آمده بود فقط همان را بفرست
+    last = state.get("last_post", 0)
+    if latest_id <= last:
+        print("پست جدیدی در منبع نیست.")
+        return
+
+    counter = sub_count() + 1
+    renamed = []
+    for c in latest_links:
+        renamed.append((counter, rename_config(c, counter)))
+        counter += 1
+    send_post(build_text(renamed))
+    append_sub([cfg for _, cfg in renamed])
+    save_state({"last_post": latest_id})
+    print(f"پست {latest_id} با {len(renamed)} کانفیگ ارسال شد.")
 
 
 if __name__ == "__main__":
