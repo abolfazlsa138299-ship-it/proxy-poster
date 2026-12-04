@@ -2,15 +2,17 @@ import os
 import re
 import json
 import html
+import base64
 import requests
 from urllib.parse import urlparse, parse_qs
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 CHANNEL_ID = os.environ["CHANNEL_ID"]
 
-SOURCE = "PinkProxy"
+SOURCE = "TelMTProto"
+BRAND = "🚀 پروکسی کاسپین @proxy_caspian"
 JOIN_URL = "https://t.me/proxy_caspian"
-STATE_FILE = "sent_pink.json"
+STATE_FILE = "sent_tel.json"
 MAX_PER_POST = 17
 MAX_POSTS_PER_RUN = 3
 
@@ -24,6 +26,23 @@ TEXT = """<a href="https://t.me/proxy_caspian">⚡️ PROXY | پروکسی کا�
 💡 برای اتصال روی دکمه‌های زیر کلیک کنید:
 
 🆔 @proxy_caspian"""
+
+
+def add_brand(secret):
+    """اسم منبع را از داخل راز پروکسی پاک و برند کاسپین جایگزین می‌کند"""
+    if not secret.startswith("ee"):
+        return secret
+    body = secret[2:]
+    pad = "=" * (-len(body) % 4)
+    try:
+        raw = base64.urlsafe_b64decode(body + pad)
+    except Exception:
+        return secret
+    if len(raw) < 16:
+        return secret
+    branded = raw[:16] + BRAND.encode("utf-8")
+    enc = base64.urlsafe_b64encode(branded).decode().rstrip("=")
+    return "ee" + enc
 
 
 def load_sent():
@@ -48,7 +67,7 @@ def normalize(link):
         secret = q["secret"][0]
     except (KeyError, IndexError):
         return None
-    return f"https://t.me/proxy?server={server}&port={port}&secret={secret}"
+    return f"https://t.me/proxy?server={server}&port={port}&secret={add_brand(secret)}"
 
 
 def fetch_posts():
@@ -59,7 +78,6 @@ def fetch_posts():
     )
     r.raise_for_status()
     text = html.unescape(r.text)
-    # جدا کردن هر پست بر اساس شماره پیام
     parts = re.split(r'data-post="[^"]*/(\d+)"', text)
     posts = []
     seen = set()
@@ -113,7 +131,6 @@ def main():
 
     sent = load_sent()
 
-    # اولین اجرا: همه پست‌های فعلی خط پایه می‌شن، ولی جدیدترین پست دارای پروکسی یک بار ارسال می‌شه
     if sent is None:
         sent = {mid for mid, _ in posts}
         with_links = [(mid, links) for mid, links in posts if links]
@@ -131,10 +148,10 @@ def main():
     posted = 0
     for mid, links in new_posts:
         if not links:
-            sent.add(mid)  # پست بدون پروکسی؛ فقط ثبتش کن
+            sent.add(mid)
             continue
         if posted >= MAX_POSTS_PER_RUN:
-            break  # بقیه برای اجرای بعدی می‌مونن
+            break
         send(links[:MAX_PER_POST])
         posted += 1
         sent.add(mid)
