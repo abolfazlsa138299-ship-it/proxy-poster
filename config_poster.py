@@ -12,6 +12,7 @@ VIP_CHANNEL_ID = "-1005629553208"
 SOURCE = "FreakConfig"
 STATE_FILE = "config_last_post.json"
 SUB_FILE = "vip_sub.txt"
+LAST4_FILE = "vip_last4.txt"
 
 FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
 
@@ -25,12 +26,28 @@ def load_state():
         with open(STATE_FILE, encoding="utf-8") as f:
             return json.load(f)
     except Exception:
-        return None  # اولین اجرا
+        return None
 
 
 def save_state(data):
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
+
+
+def read_sub_lines():
+    try:
+        with open(SUB_FILE, encoding="utf-8") as f:
+            return [l.strip() for l in f.read().splitlines() if l.strip()]
+    except Exception:
+        return []
+
+
+def update_last4():
+    lines = read_sub_lines()
+    if lines:
+        with open(LAST4_FILE, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines[-4:]))
+        print(f"فایل ۴ کانفیگ برتر آماده شد ({min(len(lines), 4)} کانفیگ).")
 
 
 def rename_config(link, n):
@@ -114,21 +131,9 @@ def send_post(text):
         raise SystemExit(f"Telegram error: {data}")
 
 
-def sub_count():
-    try:
-        with open(SUB_FILE, encoding="utf-8") as f:
-            return len([l for l in f.read().splitlines() if l.strip()])
-    except Exception:
-        return 0
-
-
-def append_sub(cfgs):
-    with open(SUB_FILE, "a", encoding="utf-8") as f:
-        for cfg in cfgs:
-            f.write(cfg + "\n")
-
-
 def main():
+    update_last4()
+
     posts = fetch_posts()
     with_links = [(mid, links) for mid, links in posts if links]
     print(f"پست‌های دارای کانفیگ در منبع: {len(with_links)}")
@@ -140,32 +145,36 @@ def main():
     latest_id, latest_links = with_links[-1]
     state = load_state()
 
-    # اولین اجرا: فقط آخرین پست را بفرست و شماره‌اش را ثبت کن
     if state is None:
-        counter = sub_count() + 1
+        counter = len(read_sub_lines()) + 1
         renamed = []
         for c in latest_links:
             renamed.append((counter, rename_config(c, counter)))
             counter += 1
         send_post(build_text(renamed))
-        append_sub([cfg for _, cfg in renamed])
+        with open(SUB_FILE, "a", encoding="utf-8") as f:
+            for _, cfg in renamed:
+                f.write(cfg + "\n")
+        update_last4()
         save_state({"last_post": latest_id})
         print(f"پست {latest_id} با {len(renamed)} کانفیگ ارسال شد.")
         return
 
-    # اجراهای بعدی: اگر پست جدیدتر آمده بود فقط همان را بفرست
     last = state.get("last_post", 0)
     if latest_id <= last:
         print("پست جدیدی در منبع نیست.")
         return
 
-    counter = sub_count() + 1
+    counter = len(read_sub_lines()) + 1
     renamed = []
     for c in latest_links:
         renamed.append((counter, rename_config(c, counter)))
         counter += 1
     send_post(build_text(renamed))
-    append_sub([cfg for _, cfg in renamed])
+    with open(SUB_FILE, "a", encoding="utf-8") as f:
+        for _, cfg in renamed:
+            f.write(cfg + "\n")
+    update_last4()
     save_state({"last_post": latest_id})
     print(f"پست {latest_id} با {len(renamed)} کانفیگ ارسال شد.")
 
