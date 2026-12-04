@@ -32,5 +32,5 @@ jobs:
         run: |
           git config user.name "github-actions"
           git config user.email "actions@github.com"
-          git add config_sent.json vip_sub.txt || true
+          git add config_last_post.json vip_sub.txt vip_last4.txt || true
           git diff --cached --quiet || (git commit -m "update config state" && git push)
