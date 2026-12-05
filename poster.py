@@ -9,11 +9,12 @@ from urllib.parse import urlparse, parse_qs
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 CHANNEL_ID = os.environ["CHANNEL_ID"]
 
-SOURCE = "TelMTProto"
+SOURCE = "PinkProxy"
 BRAND = "🚀 پروکسی کاسپین @proxy_caspian"
 JOIN_URL = "https://t.me/proxy_caspian"
-STATE_FILE = "sent_tel.json"
-MAX_PER_POST = 17
+STATE_FILE = "sent_pink.json"
+FILTER_LABEL = "همراه اول"   # فقط پروکسی‌هایی که این برچسب را دارند
+MAX_PER_POST = 2             # فقط دو عدد
 MAX_POSTS_PER_RUN = 3
 
 TEXT = """<a href="https://t.me/proxy_caspian">⚡️ PROXY | پروکسی کاسپین</a>
@@ -90,14 +91,31 @@ def fetch_posts():
             continue
         seen.add(mid)
         chunk = parts[i + 1]
-        raw = re.findall(r'(?:tg://proxy|https?://t\.me/proxy)\?[^\s"\'<>]+', chunk)
-        links = []
-        for item in raw:
-            n = normalize(item)
-            if n and n not in links:
-                links.append(n)
-        posts.append((mid, links))
+        # هر لینک پروکسی همراه با متنِ روی دکمه‌اش
+        anchors = re.findall(
+            r'<a[^>]+href="((?:tg://proxy|https?://t\.me/proxy)\?[^"]+)"[^>]*>(.*?)</a>',
+            chunk,
+            re.S,
+        )
+        items = []
+        used = set()
+        for href, inner in anchors:
+            n = normalize(href)
+            if not n or n in used:
+                continue
+            used.add(n)
+            label = html.unescape(re.sub(r"<[^>]+>", "", inner)).strip()
+            items.append((label, n))
+        posts.append((mid, items))
     return posts
+
+
+def pick_links(items):
+    """فقط دو پروکسی اولی که برچسب «همراه اول» دارند"""
+    labeled = [n for label, n in items if FILTER_LABEL in label]
+    if labeled:
+        return labeled[:MAX_PER_POST]
+    return []
 
 
 def build_keyboard(links):
@@ -131,34 +149,33 @@ def main():
 
     sent = load_sent()
 
+    # اولین اجرا: پست‌های فعلی خط پایه می‌شن ولی چیزی ارسال نمی‌شود
     if sent is None:
         sent = {mid for mid, _ in posts}
-        with_links = [(mid, links) for mid, links in posts if links]
-        if with_links:
-            mid, links = with_links[-1]
-            send(links[:MAX_PER_POST])
-            print(f"پست {mid} با {min(len(links), MAX_PER_POST)} پروکسی ارسال شد.")
         save_sent(sent)
+        print("خط پایه ثبت شد؛ از پست بعدی شروع می‌کنیم.")
         return
 
     sent = set(sent)
-    new_posts = [(mid, links) for mid, links in posts if mid not in sent]
+    new_posts = [(mid, items) for mid, items in posts if mid not in sent]
     print(f"پست‌های جدید در منبع: {len(new_posts)}")
 
     posted = 0
-    for mid, links in new_posts:
+    for mid, items in new_posts:
+        sent.add(mid)
+        links = pick_links(items)
         if not links:
-            sent.add(mid)
+            labels = [label for label, _ in items[:5]]
+            print(f"پست {mid}: پروکسی «{FILTER_LABEL}» نداشت. برچسب‌ها: {labels}")
             continue
         if posted >= MAX_POSTS_PER_RUN:
             break
-        send(links[:MAX_PER_POST])
+        send(links)
         posted += 1
-        sent.add(mid)
-        print(f"پست {mid} با {min(len(links), MAX_PER_POST)} پروکسی ارسال شد.")
+        print(f"پست {mid} با {len(links)} پروکسی ارسال شد.")
 
     if posted == 0:
-        print("پست جدیدی برای ارسال نبود.")
+        print("پستی برای ارسال نبود.")
 
     save_sent(sent)
 
