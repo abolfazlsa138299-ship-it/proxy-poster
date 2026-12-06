@@ -133,15 +133,12 @@ def main():
         print("هیچ پستی پروکسی نداشت.")
         return
 
-    latest_id = with_links[-1][0]
     sent = load_sent()
 
-    # اولین اجرا: خط پایه؛ فقط آخرین پست یک بار ارسال می‌شود
+    # اولین اجرا: همه پست‌های فعلی خط پایه می‌شوند و هیچی ارسال نمی‌شود
     if sent is None:
-        mid, links = with_links[-1]
-        send(links[:MAX_PER_POST])
-        print(f"پست {mid} با {min(len(links), MAX_PER_POST)} پروکسی (دو لینک اول) ارسال شد.")
         save_sent({mid for mid, _ in posts})
+        print("خط پایه ثبت شد؛ از این به بعد فقط پست‌های جدید ارسال می‌شوند.")
         return
 
     sent = set(sent)
