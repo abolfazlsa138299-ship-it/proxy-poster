@@ -2,7 +2,6 @@ import os
 import re
 import json
 import html
-import base64
 import requests
 from urllib.parse import quote
 
@@ -15,6 +14,9 @@ SUB_FILE = "vip_sub.txt"
 LAST4_FILE = "vip_last4.txt"
 
 FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
+
+# فقط این پروتکل‌ها؛ vmess حذف شد
+PROTO_RE = r'(?:vless|trojan|ss)://[^\s"\'<>]+'
 
 
 def fa_num(n):
@@ -51,16 +53,8 @@ def update_last4():
 
 
 def rename_config(link, n):
-    name = f"Caspian-NPV-{fa_num(n)} ⚡️ @proxy_caspian"
-    if link.startswith("vmess://"):
-        try:
-            b64 = link[8:]
-            b64 += "=" * (-len(b64) % 4)
-            data = json.loads(base64.b64decode(b64).decode())
-            data["ps"] = name
-            return "vmess://" + base64.b64encode(json.dumps(data).encode()).decode()
-        except Exception:
-            return link
+    """شماره از ۱ شروع می‌شود در هر پست؛ برند: Caspian-V2BOX"""
+    name = f"Caspian-V2BOX-{fa_num(n)} ⚡️ @proxy_caspian"
     base = link.split("#")[0]
     return base + "#" + quote(name, safe="")
 
@@ -85,7 +79,7 @@ def fetch_posts():
             continue
         seen.add(mid)
         chunk = parts[i + 1]
-        raw = re.findall(r'(?:vless|vmess|trojan|ss)://[^\s"\'<>]+', chunk)
+        raw = re.findall(PROTO_RE, chunk)
         links = []
         for c in raw:
             c = c.rstrip(".,")
@@ -136,7 +130,7 @@ def main():
 
     posts = fetch_posts()
     with_links = [(mid, links) for mid, links in posts if links]
-    print(f"پست‌های دارای کانفیگ در منبع: {len(with_links)}")
+    print(f"پست‌های دارای کانفیگ (بدون vmess) در منبع: {len(with_links)}")
 
     if not with_links:
         print("هیچ پست کانفیگی پیدا نشد.")
@@ -146,11 +140,7 @@ def main():
     state = load_state()
 
     if state is None:
-        counter = len(read_sub_lines()) + 1
-        renamed = []
-        for c in latest_links:
-            renamed.append((counter, rename_config(c, counter)))
-            counter += 1
+        renamed = [(i + 1, rename_config(c, i + 1)) for i, c in enumerate(latest_links)]
         send_post(build_text(renamed))
         with open(SUB_FILE, "a", encoding="utf-8") as f:
             for _, cfg in renamed:
@@ -165,11 +155,7 @@ def main():
         print("پست جدیدی در منبع نیست.")
         return
 
-    counter = len(read_sub_lines()) + 1
-    renamed = []
-    for c in latest_links:
-        renamed.append((counter, rename_config(c, counter)))
-        counter += 1
+    renamed = [(i + 1, rename_config(c, i + 1)) for i, c in enumerate(latest_links)]
     send_post(build_text(renamed))
     with open(SUB_FILE, "a", encoding="utf-8") as f:
         for _, cfg in renamed:
