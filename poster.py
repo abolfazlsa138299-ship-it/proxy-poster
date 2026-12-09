@@ -15,7 +15,6 @@ BRAND = "🚀 پروکسی کاسپین @proxy_caspian"
 JOIN_URL = "https://t.me/proxy_caspian"
 STATE_FILE = "sent_pink.json"
 MAX_PER_POST = 2             # فقط دو لینک اول هر پست
-MAX_POSTS_PER_RUN = 3
 MIN_GAP_MIN = 10             # حداقل فاصله بین دو پست (دقیقه)
 
 TEXT = """<a href="https://t.me/proxy_caspian">⚡️ PROXY | پروکسی کاسپین</a>
@@ -47,9 +46,13 @@ def add_brand(secret):
 
 
 def load_state():
+    """اگر فایل قدیمی (لیست) بود، خودکار به فرمت جدید تبدیل می‌شود"""
     try:
         with open(STATE_FILE, encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+        if isinstance(data, dict):
+            return data
+        return {"last_post": 0, "last_time": 0}
     except Exception:
         return {"last_post": 0, "last_time": 0}
 
