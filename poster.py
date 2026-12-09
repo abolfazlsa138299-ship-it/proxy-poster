@@ -3,6 +3,7 @@ import re
 import json
 import html
 import base64
+import time
 import requests
 from urllib.parse import urlparse, parse_qs
 
@@ -15,6 +16,7 @@ JOIN_URL = "https://t.me/proxy_caspian"
 STATE_FILE = "sent_pink.json"
 MAX_PER_POST = 2             # فقط دو لینک اول هر پست
 MAX_POSTS_PER_RUN = 3
+MIN_GAP_MIN = 10             # حداقل فاصله بین دو پست (دقیقه)
 
 TEXT = """<a href="https://t.me/proxy_caspian">⚡️ PROXY | پروکسی کاسپین</a>
 ⚡️ <b>پروکسی‌های پرسرعت و ضد فیلتر کاسپین</b>
@@ -29,7 +31,6 @@ TEXT = """<a href="https://t.me/proxy_caspian">⚡️ PROXY | پروکسی کا�
 
 
 def add_brand(secret):
-    """اسم منبع را از داخل راز پروکسی پاک و برند کاسپین جایگزین می‌کند"""
     if not secret.startswith("ee"):
         return secret
     body = secret[2:]
@@ -45,17 +46,17 @@ def add_brand(secret):
     return "ee" + enc
 
 
-def load_sent():
+def load_state():
     try:
         with open(STATE_FILE, encoding="utf-8") as f:
             return json.load(f)
     except Exception:
-        return None  # اولین اجرا
+        return {"last_post": 0, "last_time": 0}
 
 
-def save_sent(ids):
+def save_state(state):
     with open(STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump(sorted(ids)[-2000:], f)
+        json.dump(state, f)
 
 
 def normalize(link):
@@ -133,33 +134,27 @@ def main():
         print("هیچ پستی پروکسی نداشت.")
         return
 
-    sent = load_sent()
+    latest_id, latest_links = with_links[-1]
+    state = load_state()
+    last_post = state.get("last_post", 0)
+    last_time = state.get("last_time", 0)
 
-    # اولین اجرا: آخرین پست یک بار ارسال و خط پایه ثبت می‌شود
-    if sent is None:
-        mid, links = with_links[-1]
-        send(links[:MAX_PER_POST])
-        print(f"پست {mid} با {min(len(links), MAX_PER_POST)} پروکسی (دو لینک اول) ارسال شد.")
-        save_sent({m for m, _ in posts})
+    now = time.time()
+    gap_min = (now - last_time) / 60
+
+    if latest_id <= last_post:
+        print("پست جدیدی در منبع نیست.")
         return
 
-    sent = set(sent)
-    new_posts = [(mid, links) for mid, links in with_links if mid not in sent]
-    print(f"پست‌های جدید در منبع: {len(new_posts)}")
+    # جلوگیری از ارسال دوبار در فاصله‌ی کم
+    if last_time and gap_min < MIN_GAP_MIN:
+        print(f"فاصله از پست قبلی کم است ({int(gap_min)} دقیقه)؛ ارسال به اجرای بعدی موکول شد.")
+        return
 
-    posted = 0
-    for mid, links in new_posts:
-        send(links[:MAX_PER_POST])
-        posted += 1
-        sent.add(mid)
-        print(f"پست {mid} با {min(len(links), MAX_PER_POST)} پروکسی (دو لینک اول) ارسال شد.")
-        if posted >= MAX_POSTS_PER_RUN:
-            break
+    send(latest_links[:MAX_PER_POST])
+    print(f"پست {latest_id} با {min(len(latest_links), MAX_PER_POST)} پروکسی (دو لینک اول) ارسال شد.")
 
-    if posted == 0:
-        print("پست جدیدی برای ارسال نبود.")
-
-    save_sent(sent)
+    save_state({"last_post": latest_id, "last_time": now})
 
 
 if __name__ == "__main__":
