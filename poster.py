@@ -20,7 +20,7 @@ STATE_FILE = "sent_pink.json"
 MAX_PER_POST = 2
 MIN_GAP_MIN = 10
 MEME_SCAN = 40
-MEME_SKIP_NEWEST = 5          # همیشه ۵ پست از جدیدترین‌های کانال میم عقب می‌مانیم
+MEME_SKIP_NEWEST = 2          # ۲ پست از جدیدترین‌های کانال میم عقب می‌مانیم
 
 PROXY_BLOCK = """⚡️ <b>پروکسی‌های پرسرعت و ضد فیلتر کاسپین</b>
 
@@ -174,15 +174,15 @@ def fetch_memes():
 
 
 def pick_meme(state):
-    """یک میم تازه و استفاده‌نشده؛ همیشه حداقل ۵ پست از جدیدترین عقب"""
+    """یک میم تازه و استفاده‌نشده؛ ۲ پست از جدیدترین عقب می‌مانیم"""
     memes = fetch_memes()          # مرتب از قدیم به جدید
     used = set(state.get("used_memes", []))
     fresh = [m for m in memes if m["id"] not in used]
     print(f"میم‌های سالم: {len(memes)} | استفاده‌نشده: {len(fresh)}")
 
-    eligible = fresh[:-MEME_SKIP_NEWEST] if len(fresh) > MEME_SKIP_NEWEST else []
+    eligible = fresh[:-MEME_SKIP_NEWEST] if len(fresh) > MEME_SKIP_NEWEST else fresh
     if not eligible:
-        print("میم واجد شرایط (قدیمی‌تر از ۵ پست اخیر) نبود؛ پست متنی ارسال می‌شود.")
+        print("میم واجد شرایط نبود؛ پست متنی ارسال می‌شود.")
         return None
 
     pool = eligible[-MEME_SCAN:]
@@ -209,9 +209,7 @@ def post_json(method, payload, timeout=60):
 
 
 def send_photo_with_retries(caption, links, image_url):
-    """۳ تلاش برای ارسال عکس:
-    ۱ و ۲: با لینک مستقیم (با کمی صبر)
-    ۳: دانلود عکس و آپلود واقعی (مطمئن‌ترین روش)"""
+    """۳ تلاش برای ارسال عکس: ۲ بار با لینک، بار سوم با دانلود و آپلود مستقیم"""
     kb = build_keyboard(links)
 
     for attempt in (1, 2):
@@ -228,7 +226,6 @@ def send_photo_with_retries(caption, links, image_url):
         print(f"تلاش {attempt} ناموفق: {data.get('description')}")
         time.sleep(3)
 
-    # تلاش سوم: دانلود و آپلود مستقیم
     try:
         dl = requests.get(image_url, timeout=60, headers={"User-Agent": "Mozilla/5.0"})
         dl.raise_for_status()
