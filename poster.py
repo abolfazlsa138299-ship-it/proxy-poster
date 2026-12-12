@@ -4,21 +4,23 @@ import json
 import html
 import base64
 import time
+import random
 import requests
 from urllib.parse import urlparse, parse_qs
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 CHANNEL_ID = os.environ["CHANNEL_ID"]
 
-SOURCE = "PinkProxy"
+SOURCE = "PinkProxy"          # منبع پروکسی
+MEME_SOURCE = "ProxyTalkh"    # منبع میم
 BRAND = "🚀 پروکسی کاسپین @proxy_caspian"
 JOIN_URL = "https://t.me/proxy_caspian"
 STATE_FILE = "sent_pink.json"
-MAX_PER_POST = 2             # فقط دو لینک اول هر پست
-MIN_GAP_MIN = 10             # حداقل فاصله بین دو پست (دقیقه)
+MAX_PER_POST = 2
+MIN_GAP_MIN = 10
+MEME_SCAN = 40
 
-TEXT = """<a href="https://t.me/proxy_caspian">⚡️ PROXY | پروکسی کاسپین</a>
-⚡️ <b>پروکسی‌های پرسرعت و ضد فیلتر کاسپین</b>
+PROXY_BLOCK = """⚡️ <b>پروکسی‌های پرسرعت و ضد فیلتر کاسپین</b>
 
 ◻️ پینگ پایین و اتصال فوری
 ◻️ مناسب همراه اول، ایرانسل، رایتل و وای فای
@@ -46,15 +48,17 @@ def add_brand(secret):
 
 
 def load_state():
-    """اگر فایل قدیمی (لیست) بود، خودکار به فرمت جدید تبدیل می‌شود"""
     try:
         with open(STATE_FILE, encoding="utf-8") as f:
             data = json.load(f)
         if isinstance(data, dict):
+            data.setdefault("used_memes", [])
+            data.setdefault("last_post", 0)
+            data.setdefault("last_time", 0)
             return data
-        return {"last_post": 0, "last_time": 0}
+        return {"last_post": 0, "last_time": 0, "used_memes": []}
     except Exception:
-        return {"last_post": 0, "last_time": 0}
+        return {"last_post": 0, "last_time": 0, "used_memes": []}
 
 
 def save_state(state):
@@ -74,7 +78,7 @@ def normalize(link):
     return f"https://t.me/proxy?server={server}&port={port}&secret={add_brand(secret)}"
 
 
-def fetch_posts():
+def fetch_proxy_posts():
     r = requests.get(
         f"https://t.me/s/{SOURCE}",
         timeout=30,
@@ -104,6 +108,91 @@ def fetch_posts():
     return posts
 
 
+def clean_meme_caption(cap):
+    """فقط متن بامزه می‌ماند؛ برچسب‌های پروکسی، آیدی‌ها و لینک‌ها حذف می‌شوند"""
+    lines = []
+    for line in cap.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        # برچسب‌های پروکسی مثل «پروکسی * پروکسی» یا «پروکسی | پروکسی»
+        if re.fullmatch(r"(پروکسی\s*[\|\*‌،,]+\s*)+پروکسی", s):
+            continue
+        # خطوط دارای لینک یا آیدی
+        if "t.me" in s or "@" in s or "http" in s:
+            continue
+        lines.append(s)
+    return "\n".join(lines).strip()
+
+
+def fetch_memes():
+    """سه نوع پست قابل قبول از کانال میم (همه باید لینک پروکسی داشته باشند):
+    ۱) عکس + متن   ۲) فقط متن   — ویدیو و تبلیغات رد می‌شوند"""
+    r = requests.get(
+        f"https://t.me/s/{MEME_SOURCE}",
+        timeout=30,
+        headers={"User-Agent": "Mozilla/5.0"},
+    )
+    r.raise_for_status()
+    text = html.unescape(r.text)
+    parts = re.split(r'data-post="[^"]*/(\d+)"', text)
+    memes = []
+    seen = set()
+    for i in range(1, len(parts) - 1, 2):
+        try:
+            mid = int(parts[i])
+        except ValueError:
+            continue
+        if mid in seen:
+            continue
+        seen.add(mid)
+        chunk = parts[i + 1]
+
+        # شرط اصلی: حتماً لینک پروکسی داشته باشد (پست واقعی، نه تبلیغ)
+        if not re.search(r'(?:tg://proxy|https?://t\.me/proxy)\?', chunk):
+            continue
+
+        # ویدیو قابل ارسال نیست
+        if "tgme_widget_message_video" in chunk:
+            continue
+
+        # استخراج متن بامزه
+        tm = re.search(
+            r'<div class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>',
+            chunk,
+            re.S,
+        )
+        cap = ""
+        if tm:
+            cap = re.sub(r"<br\s*/?>", "\n", tm.group(1))
+            cap = html.unescape(re.sub(r"<[^>]+>", "", cap)).strip()
+        cap = clean_meme_caption(cap)
+        if not cap:
+            continue  # پست بدون متن بامزه بی‌استفاده است
+
+        # عکس (اگر بود)
+        img = re.search(r"background-image:url\('([^']+)'", chunk)
+        image = img.group(1) if img else None
+
+        memes.append({"id": mid, "image": image, "caption": cap})
+    return memes
+
+
+def pick_meme(state):
+    """یک میم تازه و استفاده‌نشده، تصادفی از میان پست‌های اخیر"""
+    memes = fetch_memes()
+    used = set(state.get("used_memes", []))
+    fresh = [m for m in memes if m["id"] not in used]
+    print(f"میم‌های سالم: {len(memes)} | استفاده‌نشده: {len(fresh)}")
+    if not fresh:
+        return None
+    pool = fresh[-MEME_SCAN:]
+    m = random.choice(pool)
+    used.add(m["id"])
+    state["used_memes"] = sorted(used)[-300:]
+    return m
+
+
 def build_keyboard(links):
     buttons = [{"text": f"Connect {i + 1}", "url": u} for i, u in enumerate(links)]
     rows = [buttons]
@@ -111,17 +200,37 @@ def build_keyboard(links):
     return {"inline_keyboard": rows}
 
 
-def send(links):
-    r = requests.post(
-        f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
-        json={
+def send(links, meme):
+    if meme and meme.get("caption"):
+        cap = meme["caption"][:250]
+        caption = f"{cap}\n\n{PROXY_BLOCK}"
+    else:
+        caption = PROXY_BLOCK
+
+    # اگر میم عکس دارد با عکس؛ وگرنه فقط متن
+    if meme and meme.get("image"):
+        payload = {
             "chat_id": CHANNEL_ID,
-            "text": TEXT,
+            "photo": meme["image"],
+            "caption": caption,
+            "parse_mode": "HTML",
+            "reply_markup": build_keyboard(links),
+        }
+        method = "sendPhoto"
+    else:
+        payload = {
+            "chat_id": CHANNEL_ID,
+            "text": caption,
             "parse_mode": "HTML",
             "disable_web_page_preview": True,
             "reply_markup": build_keyboard(links),
-        },
-        timeout=30,
+        }
+        method = "sendMessage"
+
+    r = requests.post(
+        f"https://api.telegram.org/bot{BOT_TOKEN}/{method}",
+        json=payload,
+        timeout=60,
     )
     data = r.json()
     if not data.get("ok"):
@@ -129,7 +238,7 @@ def send(links):
 
 
 def main():
-    posts = fetch_posts()
+    posts = fetch_proxy_posts()
     with_links = [(mid, links) for mid, links in posts if links]
     print(f"پست‌های دارای پروکسی در منبع: {len(with_links)}")
 
@@ -149,15 +258,17 @@ def main():
         print("پست جدیدی در منبع نیست.")
         return
 
-    # جلوگیری از ارسال دوبار در فاصله‌ی کم
     if last_time and gap_min < MIN_GAP_MIN:
-        print(f"فاصله از پست قبلی کم است ({int(gap_min)} دقیقه)؛ ارسال به اجرای بعدی موکول شد.")
+        print(f"فاصله از پست قبلی کم است ({int(gap_min)} دقیقه)؛ به اجرای بعدی موکول شد.")
         return
 
-    send(latest_links[:MAX_PER_POST])
-    print(f"پست {latest_id} با {min(len(latest_links), MAX_PER_POST)} پروکسی (دو لینک اول) ارسال شد.")
+    meme = pick_meme(state)
+    send(latest_links[:MAX_PER_POST], meme)
+    print(f"پست {latest_id} با {min(len(latest_links), MAX_PER_POST)} پروکسی + میم ارسال شد.")
 
-    save_state({"last_post": latest_id, "last_time": now})
+    state["last_post"] = latest_id
+    state["last_time"] = now
+    save_state(state)
 
 
 if __name__ == "__main__":
