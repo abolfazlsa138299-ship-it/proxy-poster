@@ -1,5 +1,6 @@
 import os
 import re
+import io
 import json
 import html
 import base64
@@ -19,6 +20,7 @@ STATE_FILE = "sent_pink.json"
 MAX_PER_POST = 2
 MIN_GAP_MIN = 10
 MEME_SCAN = 40
+MEME_SKIP_NEWEST = 5          # همیشه ۵ پست از جدیدترین‌های کانال میم عقب می‌مانیم
 
 PROXY_BLOCK = """⚡️ <b>پروکسی‌های پرسرعت و ضد فیلتر کاسپین</b>
 
@@ -115,10 +117,8 @@ def clean_meme_caption(cap):
         s = line.strip()
         if not s:
             continue
-        # برچسب‌های پروکسی مثل «پروکسی * پروکسی» یا «پروکسی | پروکسی»
         if re.fullmatch(r"(پروکسی\s*[\|\*‌،,]+\s*)+پروکسی", s):
             continue
-        # خطوط دارای لینک یا آیدی
         if "t.me" in s or "@" in s or "http" in s:
             continue
         lines.append(s)
@@ -126,7 +126,7 @@ def clean_meme_caption(cap):
 
 
 def fetch_memes():
-    """سه نوع پست قابل قبول از کانال میم (همه باید لینک پروکسی داشته باشند):
+    """پست‌های قابل قبول کانال میم (باید لینک پروکسی داشته باشند):
     ۱) عکس + متن   ۲) فقط متن   — ویدیو و تبلیغات رد می‌شوند"""
     r = requests.get(
         f"https://t.me/s/{MEME_SOURCE}",
@@ -148,15 +148,11 @@ def fetch_memes():
         seen.add(mid)
         chunk = parts[i + 1]
 
-        # شرط اصلی: حتماً لینک پروکسی داشته باشد (پست واقعی، نه تبلیغ)
         if not re.search(r'(?:tg://proxy|https?://t\.me/proxy)\?', chunk):
             continue
-
-        # ویدیو قابل ارسال نیست
         if "tgme_widget_message_video" in chunk:
             continue
 
-        # استخراج متن بامزه
         tm = re.search(
             r'<div class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>',
             chunk,
@@ -168,9 +164,8 @@ def fetch_memes():
             cap = html.unescape(re.sub(r"<[^>]+>", "", cap)).strip()
         cap = clean_meme_caption(cap)
         if not cap:
-            continue  # پست بدون متن بامزه بی‌استفاده است
+            continue
 
-        # عکس (اگر بود)
         img = re.search(r"background-image:url\('([^']+)'", chunk)
         image = img.group(1) if img else None
 
@@ -179,14 +174,18 @@ def fetch_memes():
 
 
 def pick_meme(state):
-    """یک میم تازه و استفاده‌نشده، تصادفی از میان پست‌های اخیر"""
-    memes = fetch_memes()
+    """یک میم تازه و استفاده‌نشده؛ همیشه حداقل ۵ پست از جدیدترین عقب"""
+    memes = fetch_memes()          # مرتب از قدیم به جدید
     used = set(state.get("used_memes", []))
     fresh = [m for m in memes if m["id"] not in used]
     print(f"میم‌های سالم: {len(memes)} | استفاده‌نشده: {len(fresh)}")
-    if not fresh:
+
+    eligible = fresh[:-MEME_SKIP_NEWEST] if len(fresh) > MEME_SKIP_NEWEST else []
+    if not eligible:
+        print("میم واجد شرایط (قدیمی‌تر از ۵ پست اخیر) نبود؛ پست متنی ارسال می‌شود.")
         return None
-    pool = fresh[-MEME_SCAN:]
+
+    pool = eligible[-MEME_SCAN:]
     m = random.choice(pool)
     used.add(m["id"])
     state["used_memes"] = sorted(used)[-300:]
@@ -200,6 +199,61 @@ def build_keyboard(links):
     return {"inline_keyboard": rows}
 
 
+def post_json(method, payload, timeout=60):
+    r = requests.post(
+        f"https://api.telegram.org/bot{BOT_TOKEN}/{method}",
+        json=payload,
+        timeout=timeout,
+    )
+    return r.json()
+
+
+def send_photo_with_retries(caption, links, image_url):
+    """۳ تلاش برای ارسال عکس:
+    ۱ و ۲: با لینک مستقیم (با کمی صبر)
+    ۳: دانلود عکس و آپلود واقعی (مطمئن‌ترین روش)"""
+    kb = build_keyboard(links)
+
+    for attempt in (1, 2):
+        data = post_json("sendPhoto", {
+            "chat_id": CHANNEL_ID,
+            "photo": image_url,
+            "caption": caption,
+            "parse_mode": "HTML",
+            "reply_markup": kb,
+        })
+        if data.get("ok"):
+            print(f"عکس با لینک ارسال شد (تلاش {attempt}).")
+            return True
+        print(f"تلاش {attempt} ناموفق: {data.get('description')}")
+        time.sleep(3)
+
+    # تلاش سوم: دانلود و آپلود مستقیم
+    try:
+        dl = requests.get(image_url, timeout=60, headers={"User-Agent": "Mozilla/5.0"})
+        dl.raise_for_status()
+        r = requests.post(
+            f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto",
+            data={
+                "chat_id": CHANNEL_ID,
+                "caption": caption,
+                "parse_mode": "HTML",
+                "reply_markup": json.dumps(kb, ensure_ascii=False),
+            },
+            files={"photo": ("meme.jpg", io.BytesIO(dl.content), "image/jpeg")},
+            timeout=120,
+        )
+        data = r.json()
+        if data.get("ok"):
+            print("عکس دانلود و با آپلود مستقیم ارسال شد.")
+            return True
+        print(f"آپلود مستقیم هم ناموفق بود: {data.get('description')}")
+    except Exception as e:
+        print(f"خطا در دانلود/آپلود عکس: {e}")
+
+    return False
+
+
 def send(links, meme):
     if meme and meme.get("caption"):
         cap = meme["caption"][:250]
@@ -207,34 +261,22 @@ def send(links, meme):
     else:
         caption = PROXY_BLOCK
 
-    # اگر میم عکس دارد با عکس؛ وگرنه فقط متن
+    # اگر میم عکس دارد: با تمام تلاش‌ها عکس را همراه متن بفرست
     if meme and meme.get("image"):
-        payload = {
-            "chat_id": CHANNEL_ID,
-            "photo": meme["image"],
-            "caption": caption,
-            "parse_mode": "HTML",
-            "reply_markup": build_keyboard(links),
-        }
-        method = "sendPhoto"
-    else:
-        payload = {
-            "chat_id": CHANNEL_ID,
-            "text": caption,
-            "parse_mode": "HTML",
-            "disable_web_page_preview": True,
-            "reply_markup": build_keyboard(links),
-        }
-        method = "sendMessage"
+        if send_photo_with_retries(caption, links, meme["image"]):
+            return
 
-    r = requests.post(
-        f"https://api.telegram.org/bot{BOT_TOKEN}/{method}",
-        json=payload,
-        timeout=60,
-    )
-    data = r.json()
+    # فقط برای میم‌های متنی (یا وقتی عکس واقعاً در دسترس نیست)
+    data = post_json("sendMessage", {
+        "chat_id": CHANNEL_ID,
+        "text": caption,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,
+        "reply_markup": build_keyboard(links),
+    })
     if not data.get("ok"):
         raise SystemExit(f"Telegram error: {data}")
+    print("پست متنی ارسال شد.")
 
 
 def main():
@@ -264,7 +306,7 @@ def main():
 
     meme = pick_meme(state)
     send(latest_links[:MAX_PER_POST], meme)
-    print(f"پست {latest_id} با {min(len(latest_links), MAX_PER_POST)} پروکسی + میم ارسال شد.")
+    print(f"پست {latest_id} با {min(len(latest_links), MAX_PER_POST)} پروکسی ارسال شد.")
 
     state["last_post"] = latest_id
     state["last_time"] = now
