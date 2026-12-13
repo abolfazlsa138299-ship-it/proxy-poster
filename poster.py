@@ -21,11 +21,14 @@ MAX_PER_POST = 2
 MIN_GAP_MIN = 10
 MEME_SCAN = 40
 MEME_SKIP_NEWEST = 2          # ۲ پست از جدیدترین‌های کانال میم عقب می‌مانیم
-CAPTION_LIMIT = 850           # سقف متن میم (کل کپشن عکس ۱۰۲۴ کاراکتر است)
+CAPTION_LIMIT = 850           # سقف متن میم
+
+# هر خطی که این کلمات را داشته باشد کامل حذف می‌شود
+BANNED_SUBSTRINGS = ["proxytalkh", "پروکسی تلخ", "پروکسی‌تلخ"]
 
 PROXY_BLOCK = """⚡️ <b>پروکسی پرسرعت و ضد فیلتر کاسپین</b>
 
-💡 برای اتصال روی دکمه‌های زیر کلیک کنید:
+💡برای اتصال روی دکمه‌های زیر کلیک کنید:
 
 🆔 @proxy_caspian"""
 
@@ -111,45 +114,54 @@ def extract_caption(html_fragment):
     """متن را استخراج می‌کند و بلوک نقل‌قول (blockquote) را حفظ می‌کند"""
     h = html_fragment
     h = re.sub(r"<br\s*/?>", "\n", h)
-    # علامت‌گذاری نقل‌قول‌ها قبل از پاک کردن تگ‌ها
     h = re.sub(r"<blockquote[^>]*>", "\n[[BQ]]\n", h)
     h = h.replace("</blockquote>", "\n[[/BQ]]\n")
-    # حذف بقیه‌ی تگ‌ها
     h = re.sub(r"<[^>]+>", "", h)
     h = html.unescape(h)
-    # امن‌سازی برای ارسال با HTML
     h = h.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    # بازگرداندن نقل‌قول‌ها به فرمت تلگرام
     h = h.replace("[[BQ]]", "<blockquote>").replace("[[/BQ]]", "</blockquote>")
     return h.strip()
 
 
 def clean_meme_caption(cap):
-    """خطوط تبلیغی و آیدی حذف می‌شوند؛ متن داخل نقل‌قول دست‌نخورده می‌ماند"""
-    lines_out = []
+    """حذف کامل آیدی‌ها، نام کانال منبع و خطوط تبلیغی — حتی با ایموجی کنارشان"""
+    out = []
     in_quote = False
     for line in cap.splitlines():
         s = line.strip()
         if not s:
             continue
-        if "<blockquote>" in s:
+        if s == "<blockquote>":
             in_quote = True
-        if "</blockquote>" in s:
+            out.append(s)
+            continue
+        if s == "</blockquote>":
             in_quote = False
-            lines_out.append(s)
+            out.append(s)
             continue
-        if in_quote:
-            lines_out.append(s)
+
+        # حذف همه‌ی آیدی‌ها (@...) از داخل خط
+        s2 = re.sub(r"@\w+", "", s).strip()
+
+        # خطوط حاوی نام کانال منبع — حذف کامل
+        low = s2.lower()
+        if any(b in low for b in BANNED_SUBSTRINGS):
             continue
-        # فیلتر خطوط تبلیغی (فقط خارج از نقل‌قول)
-        if re.fullmatch(r"(پروکسی\s*[\|\*‌،,]+\s*)+پروکسی", s):
-            continue
-        if "t.me" in s or "http" in s:
-            continue
-        if s.startswith("@"):
-            continue
-        lines_out.append(s)
-    return "\n".join(lines_out).strip()
+
+        if not in_quote:
+            # الگوی برچسب تکراری مثل «پروکسی * پروکسی»
+            if re.fullmatch(r"(.+?)\s*[\|\*‌]\s*\1", s2):
+                continue
+            # خطوط دارای لینک
+            if "t.me" in s2 or "http" in s2:
+                continue
+            # خطی که بعد از حذف آیدی فقط ایموجی مانده (مثل «🔴 🤖»)
+            if s2 and not re.search(r"[A-Za-z\u0600-\u06FF]", s2):
+                continue
+
+        if s2:
+            out.append(s2)
+    return "\n".join(out).strip()
 
 
 def truncate_caption(cap, limit=CAPTION_LIMIT):
@@ -163,7 +175,6 @@ def truncate_caption(cap, limit=CAPTION_LIMIT):
         out.append(ln)
         total += len(txt)
     result = "\n".join(out)
-    # بستن نقل‌قول بازمانده
     if result.count("<blockquote>") > result.count("</blockquote>"):
         result += "\n</blockquote>"
     return result
