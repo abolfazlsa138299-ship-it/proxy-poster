@@ -12,25 +12,25 @@ from urllib.parse import urlparse, parse_qs
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 CHANNEL_ID = os.environ["CHANNEL_ID"]
 
-SOURCE = "PinkProxy"          # منبع پروکسی
-MEME_SOURCE = "ProxyTalkh"    # منبع میم
+SOURCE = "PinkProxy"                    # منبع پروکسی
+MEME_SOURCES = ["ProxyTalkh", "mtproxy3"]  # منبع میم اصلی + زاپاس
 BRAND = "🚀 پروکسی کاسپین @proxy_caspian"
 JOIN_URL = "https://t.me/proxy_caspian"
 STATE_FILE = "sent_pink.json"
 MAX_PER_POST = 2
 MIN_GAP_MIN = 10
 MEME_SCAN = 40
-MEME_SKIP_NEWEST = 2          # ۲ پست از جدیدترین‌های کانال میم عقب می‌مانیم
+MEME_SKIP_NEWEST = 2          # ۲ پست از جدیدترین‌های هر کانال میم عقب می‌مانیم
 CAPTION_LIMIT = 850           # سقف متن میم
 
-# هر خطی که این کلمات را داشته باشد کامل حذف می‌شود
-BANNED_SUBSTRINGS = ["proxytalkh", "پروکسی تلخ", "پروکسی‌تلخ"]
+# کلمات بلاک — هر خطی که این‌ها را داشته باشد کامل حذف می‌شود
+BANNED_SUBSTRINGS = ["proxytalkh", "پروکسی تلخ", "پروکسی‌تلخ", "mtproxy3", "پروکسی mt"]
 
 PROXY_BLOCK = """⚡️ <b>پروکسی پرسرعت و ضد فیلتر کاسپین</b>
 
-💡برای اتصال روی دکمه‌های زیر کلیک کنید:
+برای اتصال روی دکمه‌های زیر کلیک کنید:
 
-🆔 @proxy_caspian"""
+💡 🆔 @proxy_caspian"""
 
 
 def add_brand(secret):
@@ -124,7 +124,7 @@ def extract_caption(html_fragment):
 
 
 def clean_meme_caption(cap):
-    """حذف کامل آیدی‌ها، نام کانال منبع و خطوط تبلیغی — حتی با ایموجی کنارشان"""
+    """حذف کامل آیدی‌ها، نام کانال‌های منبع و خطوط تبلیغی — حتی با ایموجی کنارشان"""
     out = []
     in_quote = False
     for line in cap.splitlines():
@@ -143,7 +143,7 @@ def clean_meme_caption(cap):
         # حذف همه‌ی آیدی‌ها (@...) از داخل خط
         s2 = re.sub(r"@\w+", "", s).strip()
 
-        # خطوط حاوی نام کانال منبع — حذف کامل
+        # خطوط حاوی نام کانال‌های منبع — حذف کامل
         low = s2.lower()
         if any(b in low for b in BANNED_SUBSTRINGS):
             continue
@@ -155,7 +155,7 @@ def clean_meme_caption(cap):
             # خطوط دارای لینک
             if "t.me" in s2 or "http" in s2:
                 continue
-            # خطی که بعد از حذف آیدی فقط ایموجی مانده (مثل «🔴 🤖»)
+            # خطی که بعد از حذف آیدی فقط ایموجی مانده
             if s2 and not re.search(r"[A-Za-z\u0600-\u06FF]", s2):
                 continue
 
@@ -180,15 +180,20 @@ def truncate_caption(cap, limit=CAPTION_LIMIT):
     return result
 
 
-def fetch_memes():
-    """پست‌های قابل قبول کانال میم (باید لینک پروکسی داشته باشند):
+def fetch_memes_from(channel):
+    """پست‌های قابل قبول یک کانال میم (باید لینک پروکسی داشته باشند):
     ۱) عکس + متن   ۲) فقط متن   — ویدیو و تبلیغات رد می‌شوند"""
-    r = requests.get(
-        f"https://t.me/s/{MEME_SOURCE}",
-        timeout=30,
-        headers={"User-Agent": "Mozilla/5.0"},
-    )
-    r.raise_for_status()
+    try:
+        r = requests.get(
+            f"https://t.me/s/{channel}",
+            timeout=30,
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        r.raise_for_status()
+    except Exception as e:
+        print(f"خطا در دریافت {channel}: {e}")
+        return []
+
     text = r.text
     parts = re.split(r'data-post="[^"]*/(\d+)"', text)
     memes = []
@@ -224,27 +229,34 @@ def fetch_memes():
         img = re.search(r"background-image:url\('([^']+)'", chunk)
         image = img.group(1) if img else None
 
-        memes.append({"id": mid, "image": image, "caption": cap})
+        # آیدی یکتا برای هر کانال جداگانه
+        memes.append({"id": f"{channel}_{mid}", "image": image, "caption": cap})
     return memes
 
 
 def pick_meme(state):
-    """یک میم تازه و استفاده‌نشده؛ ۲ پست از جدیدترین عقب می‌مانیم"""
-    memes = fetch_memes()          # مرتب از قدیم به جدید
+    """اول منبع اصلی، بعد زاپاس؛ همیشه ۲ پست از جدیدترین عقب می‌مانیم"""
     used = set(state.get("used_memes", []))
-    fresh = [m for m in memes if m["id"] not in used]
-    print(f"میم‌های سالم: {len(memes)} | استفاده‌نشده: {len(fresh)}")
 
-    eligible = fresh[:-MEME_SKIP_NEWEST] if len(fresh) > MEME_SKIP_NEWEST else fresh
-    if not eligible:
-        print("میم واجد شرایط نبود؛ پست متنی ارسال می‌شود.")
-        return None
+    for channel in MEME_SOURCES:
+        memes = fetch_memes_from(channel)
+        fresh = [m for m in memes if m["id"] not in used]
+        print(f"[{channel}] میم‌های سالم: {len(memes)} | استفاده‌نشده: {len(fresh)}")
 
-    pool = eligible[-MEME_SCAN:]
-    m = random.choice(pool)
-    used.add(m["id"])
-    state["used_memes"] = sorted(used)[-300:]
-    return m
+        eligible = fresh[:-MEME_SKIP_NEWEST] if len(fresh) > MEME_SKIP_NEWEST else fresh
+        if not eligible:
+            print(f"[{channel}] میم واجد شرایط نبود؛ منبع بعدی...")
+            continue
+
+        pool = eligible[-MEME_SCAN:]
+        m = random.choice(pool)
+        used.add(m["id"])
+        state["used_memes"] = sorted(used)[-300:]
+        print(f"میم انتخاب‌شده از: {channel}")
+        return m
+
+    print("هیچ منبعی میم نداشت؛ پست متنی ارسال می‌شود.")
+    return None
 
 
 def build_keyboard(links):
