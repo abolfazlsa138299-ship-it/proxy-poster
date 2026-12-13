@@ -21,6 +21,7 @@ MAX_PER_POST = 2
 MIN_GAP_MIN = 10
 MEME_SCAN = 40
 MEME_SKIP_NEWEST = 2          # ۲ پست از جدیدترین‌های کانال میم عقب می‌مانیم
+CAPTION_LIMIT = 850           # سقف متن میم (کل کپشن عکس ۱۰۲۴ کاراکتر است)
 
 PROXY_BLOCK = """⚡️ <b>پروکسی پرسرعت و ضد فیلتر کاسپین</b>
 
@@ -106,19 +107,66 @@ def fetch_proxy_posts():
     return posts
 
 
+def extract_caption(html_fragment):
+    """متن را استخراج می‌کند و بلوک نقل‌قول (blockquote) را حفظ می‌کند"""
+    h = html_fragment
+    h = re.sub(r"<br\s*/?>", "\n", h)
+    # علامت‌گذاری نقل‌قول‌ها قبل از پاک کردن تگ‌ها
+    h = re.sub(r"<blockquote[^>]*>", "\n[[BQ]]\n", h)
+    h = h.replace("</blockquote>", "\n[[/BQ]]\n")
+    # حذف بقیه‌ی تگ‌ها
+    h = re.sub(r"<[^>]+>", "", h)
+    h = html.unescape(h)
+    # امن‌سازی برای ارسال با HTML
+    h = h.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    # بازگرداندن نقل‌قول‌ها به فرمت تلگرام
+    h = h.replace("[[BQ]]", "<blockquote>").replace("[[/BQ]]", "</blockquote>")
+    return h.strip()
+
+
 def clean_meme_caption(cap):
-    """فقط متن بامزه می‌ماند؛ برچسب‌های پروکسی، آیدی‌ها و لینک‌ها حذف می‌شوند"""
-    lines = []
+    """خطوط تبلیغی و آیدی حذف می‌شوند؛ متن داخل نقل‌قول دست‌نخورده می‌ماند"""
+    lines_out = []
+    in_quote = False
     for line in cap.splitlines():
         s = line.strip()
         if not s:
             continue
+        if "<blockquote>" in s:
+            in_quote = True
+        if "</blockquote>" in s:
+            in_quote = False
+            lines_out.append(s)
+            continue
+        if in_quote:
+            lines_out.append(s)
+            continue
+        # فیلتر خطوط تبلیغی (فقط خارج از نقل‌قول)
         if re.fullmatch(r"(پروکسی\s*[\|\*‌،,]+\s*)+پروکسی", s):
             continue
-        if "t.me" in s or "@" in s or "http" in s:
+        if "t.me" in s or "http" in s:
             continue
-        lines.append(s)
-    return "\n".join(lines).strip()
+        if s.startswith("@"):
+            continue
+        lines_out.append(s)
+    return "\n".join(lines_out).strip()
+
+
+def truncate_caption(cap, limit=CAPTION_LIMIT):
+    """اگر متن خیلی بلند بود، خط به خط کوتاه می‌کند بدون شکستن تگ‌ها"""
+    total = 0
+    out = []
+    for ln in cap.split("\n"):
+        txt = re.sub(r"<[^>]+>", "", ln)
+        if total + len(txt) > limit:
+            break
+        out.append(ln)
+        total += len(txt)
+    result = "\n".join(out)
+    # بستن نقل‌قول بازمانده
+    if result.count("<blockquote>") > result.count("</blockquote>"):
+        result += "\n</blockquote>"
+    return result
 
 
 def fetch_memes():
@@ -130,7 +178,7 @@ def fetch_memes():
         headers={"User-Agent": "Mozilla/5.0"},
     )
     r.raise_for_status()
-    text = html.unescape(r.text)
+    text = r.text
     parts = re.split(r'data-post="[^"]*/(\d+)"', text)
     memes = []
     seen = set()
@@ -144,7 +192,7 @@ def fetch_memes():
         seen.add(mid)
         chunk = parts[i + 1]
 
-        if not re.search(r'(?:tg://proxy|https?://t\.me/proxy)\?', chunk):
+        if not re.search(r'(?:tg://proxy|https?://t\.me/proxy)\?', html.unescape(chunk)):
             continue
         if "tgme_widget_message_video" in chunk:
             continue
@@ -156,9 +204,9 @@ def fetch_memes():
         )
         cap = ""
         if tm:
-            cap = re.sub(r"<br\s*/?>", "\n", tm.group(1))
-            cap = html.unescape(re.sub(r"<[^>]+>", "", cap)).strip()
+            cap = extract_caption(tm.group(1))
         cap = clean_meme_caption(cap)
+        cap = truncate_caption(cap)
         if not cap:
             continue
 
@@ -249,8 +297,7 @@ def send_photo_with_retries(caption, links, image_url):
 
 def send(links, meme):
     if meme and meme.get("caption"):
-        cap = meme["caption"][:250]
-        caption = f"{cap}\n\n{PROXY_BLOCK}"
+        caption = f"{meme['caption']}\n\n{PROXY_BLOCK}"
     else:
         caption = PROXY_BLOCK
 
