@@ -28,9 +28,9 @@ BANNED_SUBSTRINGS = ["proxytalkh", "پروکسی تلخ", "پروکسی‌تلخ
 
 PROXY_BLOCK = """⚡️ <b>پروکسی پرسرعت و ضد فیلتر کاسپین</b>
 
-برای اتصال روی دکمه‌های زیر کلیک کنید:
+💡برای اتصال روی دکمه‌های زیر کلیک کنید:
 
-💡 🆔 @proxy_caspian"""
+ 🆔 @proxy_caspian"""
 
 
 def add_brand(secret):
