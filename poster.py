@@ -124,17 +124,12 @@ def extract_caption(html_fragment):
 
 
 def is_label_line(s):
-    """خط برچسب پروکسی را با هر تعداد تکرار تشخیص می‌دهد:
-    «پروکسی» / «پروکسی | پروکسی» / «پروکسی | پروکسی | پروکسی | پروکسی» و ..."""
+    """خط برچسب پروکسی را با هر تعداد تکرار تشخیص می‌دهد"""
     s = s.strip()
     if s == "پروکسی":
         return True
-    # الگوی تکراری با هر تعداد: X | X | X ...
     if re.fullmatch(r"(.+?)(\s*[\|\*‌•]\s*\1)+", s):
         return True
-    # خطی که فقط از کلمه «پروکسی» و جداکننده تشکیل شده
-    if ("|" in s or "*" in s) and not re.sub(r"پروکسی", "", re.sub(r"[\s\|\*‌•]+", "", s.replace("پروکسی", "")) + ""):
-        pass
     if ("|" in s or "*" in s):
         residue = s.replace("پروکسی", "")
         residue = re.sub(r"[\s\|\*‌•،,]+", "", residue)
@@ -339,7 +334,7 @@ def send_photo_with_retries(caption, links, image_url):
 
 def send(links, meme):
     if meme and meme.get("caption"):
-        caption = f"{meme['caption']}\n\n{PROXY_BLOCK}"
+        caption = f"{meme['caption']}\n\n\n\n{PROXY_BLOCK}"
     else:
         caption = PROXY_BLOCK
 
