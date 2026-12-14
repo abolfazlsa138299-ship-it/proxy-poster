@@ -28,9 +28,9 @@ BANNED_SUBSTRINGS = ["proxytalkh", "پروکسی تلخ", "پروکسی‌تلخ
 
 PROXY_BLOCK = """⚡️ <b>پروکسی پرسرعت و ضد فیلتر کاسپین</b>
 
-💡برای اتصال روی دکمه‌های زیر کلیک کنید:
+برای اتصال روی دکمه‌های زیر کلیک کنید:
 
-🆔 @proxy_caspian"""
+💡 🆔 @proxy_caspian"""
 
 
 def add_brand(secret):
@@ -123,6 +123,26 @@ def extract_caption(html_fragment):
     return h.strip()
 
 
+def is_label_line(s):
+    """خط برچسب پروکسی را با هر تعداد تکرار تشخیص می‌دهد:
+    «پروکسی» / «پروکسی | پروکسی» / «پروکسی | پروکسی | پروکسی | پروکسی» و ..."""
+    s = s.strip()
+    if s == "پروکسی":
+        return True
+    # الگوی تکراری با هر تعداد: X | X | X ...
+    if re.fullmatch(r"(.+?)(\s*[\|\*‌•]\s*\1)+", s):
+        return True
+    # خطی که فقط از کلمه «پروکسی» و جداکننده تشکیل شده
+    if ("|" in s or "*" in s) and not re.sub(r"پروکسی", "", re.sub(r"[\s\|\*‌•]+", "", s.replace("پروکسی", "")) + ""):
+        pass
+    if ("|" in s or "*" in s):
+        residue = s.replace("پروکسی", "")
+        residue = re.sub(r"[\s\|\*‌•،,]+", "", residue)
+        if residue == "":
+            return True
+    return False
+
+
 def clean_meme_caption(cap):
     """حذف کامل آیدی‌ها، نام کانال‌های منبع و خطوط تبلیغی — حتی با ایموجی کنارشان"""
     out = []
@@ -149,8 +169,8 @@ def clean_meme_caption(cap):
             continue
 
         if not in_quote:
-            # الگوی برچسب تکراری مثل «پروکسی * پروکسی»
-            if re.fullmatch(r"(.+?)\s*[\|\*‌]\s*\1", s2):
+            # برچسب تکراری پروکسی با هر تعداد تکرار — حذف کامل
+            if is_label_line(s2):
                 continue
             # خطوط دارای لینک
             if "t.me" in s2 or "http" in s2:
@@ -229,7 +249,6 @@ def fetch_memes_from(channel):
         img = re.search(r"background-image:url\('([^']+)'", chunk)
         image = img.group(1) if img else None
 
-        # آیدی یکتا برای هر کانال جداگانه
         memes.append({"id": f"{channel}_{mid}", "image": image, "caption": cap})
     return memes
 
