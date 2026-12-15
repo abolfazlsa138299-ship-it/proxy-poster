@@ -20,17 +20,18 @@ STATE_FILE = "sent_pink.json"
 MAX_PER_POST = 2
 MIN_GAP_MIN = 10
 MEME_SCAN = 40
-MEME_SKIP_NEWEST = 2          # ۲ پست از جدیدترین‌های هر کانال میم عقب می‌مانیم
-CAPTION_LIMIT = 850           # سقف متن میم
+MEME_SKIP_NEWEST = 2
+CAPTION_LIMIT = 850
 
-# کلمات بلاک — هر خطی که این‌ها را داشته باشد کامل حذف می‌شود
+WORKER_VIDEO_API = "https://caspian-referral.abolfazl-sa1382-99.workers.dev"
+
 BANNED_SUBSTRINGS = ["proxytalkh", "پروکسی تلخ", "پروکسی‌تلخ", "mtproxy3", "پروکسی mt"]
 
 PROXY_BLOCK = """⚡️ <b>پروکسی پرسرعت و ضد فیلتر کاسپین</b>
 
-💡برای اتصال روی دکمه‌های زیر کلیک کنید:
+برای اتصال روی دکمه‌های زیر کلیک کنید:
 
- 🆔 @proxy_caspian"""
+💡 🆔 @proxy_caspian"""
 
 
 def add_brand(secret):
@@ -111,7 +112,6 @@ def fetch_proxy_posts():
 
 
 def extract_caption(html_fragment):
-    """متن را استخراج می‌کند و بلوک نقل‌قول (blockquote) را حفظ می‌کند"""
     h = html_fragment
     h = re.sub(r"<br\s*/?>", "\n", h)
     h = re.sub(r"<blockquote[^>]*>", "\n[[BQ]]\n", h)
@@ -124,7 +124,6 @@ def extract_caption(html_fragment):
 
 
 def is_label_line(s):
-    """خط برچسب پروکسی را با هر تعداد تکرار تشخیص می‌دهد"""
     s = s.strip()
     if s == "پروکسی":
         return True
@@ -139,7 +138,6 @@ def is_label_line(s):
 
 
 def clean_meme_caption(cap):
-    """حذف کامل آیدی‌ها، نام کانال‌های منبع و خطوط تبلیغی — حتی با ایموجی کنارشان"""
     out = []
     in_quote = False
     for line in cap.splitlines():
@@ -154,33 +152,23 @@ def clean_meme_caption(cap):
             in_quote = False
             out.append(s)
             continue
-
-        # حذف همه‌ی آیدی‌ها (@...) از داخل خط
         s2 = re.sub(r"@\w+", "", s).strip()
-
-        # خطوط حاوی نام کانال‌های منبع — حذف کامل
         low = s2.lower()
         if any(b in low for b in BANNED_SUBSTRINGS):
             continue
-
         if not in_quote:
-            # برچسب تکراری پروکسی با هر تعداد تکرار — حذف کامل
             if is_label_line(s2):
                 continue
-            # خطوط دارای لینک
             if "t.me" in s2 or "http" in s2:
                 continue
-            # خطی که بعد از حذف آیدی فقط ایموجی مانده
             if s2 and not re.search(r"[A-Za-z\u0600-\u06FF]", s2):
                 continue
-
         if s2:
             out.append(s2)
     return "\n".join(out).strip()
 
 
 def truncate_caption(cap, limit=CAPTION_LIMIT):
-    """اگر متن خیلی بلند بود، خط به خط کوتاه می‌کند بدون شکستن تگ‌ها"""
     total = 0
     out = []
     for ln in cap.split("\n"):
@@ -196,8 +184,6 @@ def truncate_caption(cap, limit=CAPTION_LIMIT):
 
 
 def fetch_memes_from(channel):
-    """پست‌های قابل قبول یک کانال میم (باید لینک پروکسی داشته باشند):
-    ۱) عکس + متن   ۲) فقط متن   — ویدیو و تبلیغات رد می‌شوند"""
     try:
         r = requests.get(
             f"https://t.me/s/{channel}",
@@ -249,7 +235,6 @@ def fetch_memes_from(channel):
 
 
 def pick_meme(state):
-    """اول منبع اصلی، بعد زاپاس؛ همیشه ۲ پست از جدیدترین عقب می‌مانیم"""
     used = set(state.get("used_memes", []))
 
     for channel in MEME_SOURCES:
@@ -273,6 +258,26 @@ def pick_meme(state):
     return None
 
 
+def get_pending_video():
+    """اگر مدیر کلیپی در صف گذاشته باشد، اول صف را برمی‌گرداند"""
+    try:
+        r = requests.get(f"{WORKER_VIDEO_API}/getvideo", timeout=20)
+        data = r.json()
+        if data.get("ok"):
+            return data
+    except Exception as e:
+        print(f"خطا در دریافت کلیپ از صف: {e}")
+    return None
+
+
+def pop_video():
+    """بعد از انتشار موفق، کلیپ از صف حذف می‌شود"""
+    try:
+        requests.post(f"{WORKER_VIDEO_API}/popvideo", timeout=20)
+    except Exception as e:
+        print(f"خطا در حذف کلیپ از صف: {e}")
+
+
 def build_keyboard(links):
     buttons = [{"text": f"Connect {i + 1}", "url": u} for i, u in enumerate(links)]
     rows = [buttons]
@@ -280,7 +285,7 @@ def build_keyboard(links):
     return {"inline_keyboard": rows}
 
 
-def post_json(method, payload, timeout=60):
+def post_json(method, payload, timeout=120):
     r = requests.post(
         f"https://api.telegram.org/bot{BOT_TOKEN}/{method}",
         json=payload,
@@ -289,8 +294,22 @@ def post_json(method, payload, timeout=60):
     return r.json()
 
 
+def send_video(caption, links, file_id):
+    data = post_json("sendVideo", {
+        "chat_id": CHANNEL_ID,
+        "video": file_id,
+        "caption": caption,
+        "parse_mode": "HTML",
+        "reply_markup": build_keyboard(links),
+    })
+    if data.get("ok"):
+        print("کلیپ مدیر ارسال شد. 🎬")
+        return True
+    print(f"ارسال کلیپ ناموفق: {data.get('description')}")
+    return False
+
+
 def send_photo_with_retries(caption, links, image_url):
-    """۳ تلاش برای ارسال عکس: ۲ بار با لینک، بار سوم با دانلود و آپلود مستقیم"""
     kb = build_keyboard(links)
 
     for attempt in (1, 2):
@@ -332,18 +351,31 @@ def send_photo_with_retries(caption, links, image_url):
     return False
 
 
-def send(links, meme):
+def send(links):
+    # اولویت ۱: کلیپ ارسالی مدیر
+    video = get_pending_video()
+    if video:
+        cap = video.get("caption", "").strip()
+        caption = f"{cap}\n\n\n\n{PROXY_BLOCK}" if cap else PROXY_BLOCK
+        if send_video(caption, links, video["file_id"]):
+            pop_video()
+            return
+        print("کلیپ ارسال نشد؛ ادامه با میم...")
+
+    # اولویت ۲: میم از کانال‌های منبع
+    state = load_state()
+    meme = pick_meme(state)
+    save_state(state)
+
     if meme and meme.get("caption"):
         caption = f"{meme['caption']}\n\n\n\n{PROXY_BLOCK}"
     else:
         caption = PROXY_BLOCK
 
-    # اگر میم عکس دارد: با تمام تلاش‌ها عکس را همراه متن بفرست
     if meme and meme.get("image"):
         if send_photo_with_retries(caption, links, meme["image"]):
             return
 
-    # فقط برای میم‌های متنی (یا وقتی عکس واقعاً در دسترس نیست)
     data = post_json("sendMessage", {
         "chat_id": CHANNEL_ID,
         "text": caption,
@@ -381,13 +413,12 @@ def main():
         print(f"فاصله از پست قبلی کم است ({int(gap_min)} دقیقه)؛ به اجرای بعدی موکول شد.")
         return
 
-    meme = pick_meme(state)
-    send(latest_links[:MAX_PER_POST], meme)
-    print(f"پست {latest_id} با {min(len(latest_links), MAX_PER_POST)} پروکسی ارسال شد.")
+    send(latest_links[:MAX_PER_POST])
 
     state["last_post"] = latest_id
     state["last_time"] = now
     save_state(state)
+    print(f"پست {latest_id} با {min(len(latest_links), MAX_PER_POST)} پروکسی ارسال شد.")
 
 
 if __name__ == "__main__":
