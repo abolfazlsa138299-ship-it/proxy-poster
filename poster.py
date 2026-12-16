@@ -12,8 +12,8 @@ from urllib.parse import urlparse, parse_qs
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 CHANNEL_ID = os.environ["CHANNEL_ID"]
 
-SOURCE = "PinkProxy"                    # منبع پروکسی
-MEME_SOURCES = ["ProxyTalkh", "mtproxy3"]  # منبع میم اصلی + زاپاس
+SOURCE = "PinkProxy"
+MEME_SOURCES = ["ProxyTalkh", "mtproxy3"]
 BRAND = "🚀 پروکسی کاسپین @proxy_caspian"
 JOIN_URL = "https://t.me/proxy_caspian"
 STATE_FILE = "sent_pink.json"
@@ -29,9 +29,9 @@ BANNED_SUBSTRINGS = ["proxytalkh", "پروکسی تلخ", "پروکسی‌تلخ
 
 PROXY_BLOCK = """⚡️ <b>پروکسی پرسرعت و ضد فیلتر کاسپین</b>
 
-💡برای اتصال روی دکمه‌های زیر کلیک کنید:
+برای اتصال روی دکمه‌های زیر کلیک کنید:
 
- 🆔 @proxy_caspian"""
+💡 🆔 @proxy_caspian"""
 
 
 def add_brand(secret):
@@ -58,10 +58,12 @@ def load_state():
             data.setdefault("used_memes", [])
             data.setdefault("last_post", 0)
             data.setdefault("last_time", 0)
+            data.setdefault("last_meme_id", "")
+            data.setdefault("last_meme_caption", "")
             return data
-        return {"last_post": 0, "last_time": 0, "used_memes": []}
+        return {"last_post": 0, "last_time": 0, "used_memes": [], "last_meme_id": "", "last_meme_caption": ""}
     except Exception:
-        return {"last_post": 0, "last_time": 0, "used_memes": []}
+        return {"last_post": 0, "last_time": 0, "used_memes": [], "last_meme_id": "", "last_meme_caption": ""}
 
 
 def save_state(state):
@@ -235,7 +237,9 @@ def fetch_memes_from(channel):
 
 
 def pick_meme(state):
+    """انتخاب میم کاملاً تازه — بدون تکرار حتی بعد از خطا"""
     used = set(state.get("used_memes", []))
+    last_caption = state.get("last_meme_caption", "")
 
     for channel in MEME_SOURCES:
         memes = fetch_memes_from(channel)
@@ -248,34 +252,44 @@ def pick_meme(state):
             continue
 
         pool = eligible[-MEME_SCAN:]
+
+        # لایه محافظ: آخرین متن استفاده‌شده را حذف کن (حتی با ID جدید)
+        pool = [m for m in pool if m["caption"] != last_caption]
+        if not pool:
+            print("همه میم‌ها با آخرین میم یکسان بودند؛ منبع بعدی...")
+            continue
+
         m = random.choice(pool)
+
+        # ذخیره فوری قبل از هر کاری دیگر
         used.add(m["id"])
-        state["used_memes"] = sorted(used)[-300:]
+        state["used_memes"] = sorted(used)[-500:]
+        state["last_meme_id"] = m["id"]
+        state["last_meme_caption"] = m["caption"]
+        save_state(state)  # ذخیره فوری!
         print(f"میم انتخاب‌شده از: {channel}")
         return m
 
-    print("هیچ منبعی میم نداشت؛ پست متنی ارسال می‌شود.")
+    print("هیچ منبعی میم تازه نداشت؛ پست متنی ارسال می‌شود.")
     return None
 
 
 def get_pending_video():
-    """اگر مدیر کلیپی در صف گذاشته باشد، اول صف را برمی‌گرداند"""
     try:
         r = requests.get(f"{WORKER_VIDEO_API}/getvideo", timeout=20)
         data = r.json()
         if data.get("ok"):
             return data
     except Exception as e:
-        print(f"خطا در دریافت کلیپ از صف: {e}")
+        print(f"خطا در دریافت کلیپ: {e}")
     return None
 
 
 def pop_video():
-    """بعد از انتشار موفق، کلیپ از صف حذف می‌شود"""
     try:
         requests.post(f"{WORKER_VIDEO_API}/popvideo", timeout=20)
     except Exception as e:
-        print(f"خطا در حذف کلیپ از صف: {e}")
+        print(f"خطا در حذف کلیپ: {e}")
 
 
 def build_keyboard(links):
@@ -362,10 +376,9 @@ def send(links):
             return
         print("کلیپ ارسال نشد؛ ادامه با میم...")
 
-    # اولویت ۲: میم از کانال‌های منبع
+    # اولویت ۲: میم تازه از کانال‌های منبع
     state = load_state()
-    meme = pick_meme(state)
-    save_state(state)
+    meme = pick_meme(state)  # حافظه داخل خود pick_meme ذخیره می‌شود
 
     if meme and meme.get("caption"):
         caption = f"{meme['caption']}\n\n\n\n{PROXY_BLOCK}"
@@ -415,6 +428,7 @@ def main():
 
     send(latest_links[:MAX_PER_POST])
 
+    state = load_state()  # دوباره بخوان چون pick_meme ممکن است تغییر داده باشد
     state["last_post"] = latest_id
     state["last_time"] = now
     save_state(state)
