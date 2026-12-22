@@ -27,11 +27,22 @@ WORKER_VIDEO_API = "https://caspian-referral.abolfazl-sa1382-99.workers.dev"
 
 BANNED_SUBSTRINGS = ["proxytalkh", "پروکسی تلخ", "پروکسی‌تلخ", "mtproxy3", "پروکسی mt"]
 
+# امضاهای مدیای متحرک/غیرقابل استفاده — پست دارای این‌ها کامل رد می‌شود
+MEDIA_SIGNATURES = [
+    "message_video",
+    "message_document",
+    "message_roundvideo",
+    "message_audio",
+    "message_voice",
+    "message_animation",
+    "<video",
+]
+
 PROXY_BLOCK = """⚡️ <b>پروکسی پرسرعت و ضد فیلتر کاسپین</b>
 
-💡برای اتصال روی دکمه‌های زیر کلیک کنید:
+برای اتصال روی دکمه‌های زیر کلیک کنید:
 
- 🆔 @proxy_caspian"""
+💡 🆔 @proxy_caspian"""
 
 
 def add_brand(secret):
@@ -186,6 +197,8 @@ def truncate_caption(cap, limit=CAPTION_LIMIT):
 
 
 def fetch_memes_from(channel):
+    """فقط پست‌های «عکس + متن» یا «متن خالی»؛
+    ویدیو، گیف، فایل و پیام صوتی با هر امضایی کامل رد می‌شوند"""
     try:
         r = requests.get(
             f"https://t.me/s/{channel}",
@@ -213,7 +226,9 @@ def fetch_memes_from(channel):
 
         if not re.search(r'(?:tg://proxy|https?://t\.me/proxy)\?', html.unescape(chunk)):
             continue
-        if "tgme_widget_message_video" in chunk:
+
+        # 🔒 فیلر اصلی: هر مدیای متحرک یا فایل = رد کامل
+        if any(sig in chunk for sig in MEDIA_SIGNATURES):
             continue
 
         tm = re.search(
@@ -229,15 +244,18 @@ def fetch_memes_from(channel):
         if not cap:
             continue
 
-        img = re.search(r"background-image:url\('([^']+)'", chunk)
-        image = img.group(1) if img else None
+        # 🔒 عکس فقط از پست‌هایی که واقعاً «عکس» هستند
+        image = None
+        if "tgme_widget_message_photo" in chunk:
+            img = re.search(r"background-image:url\('([^']+)'", chunk)
+            if img:
+                image = img.group(1)
 
         memes.append({"id": f"{channel}_{mid}", "image": image, "caption": cap})
     return memes
 
 
 def pick_meme(state):
-    """انتخاب میم کاملاً تازه — بدون تکرار حتی بعد از خطا"""
     used = set(state.get("used_memes", []))
     last_caption = state.get("last_meme_caption", "")
 
@@ -252,8 +270,6 @@ def pick_meme(state):
             continue
 
         pool = eligible[-MEME_SCAN:]
-
-        # لایه محافظ: آخرین متن استفاده‌شده را حذف کن (حتی با ID جدید)
         pool = [m for m in pool if m["caption"] != last_caption]
         if not pool:
             print("همه میم‌ها با آخرین میم یکسان بودند؛ منبع بعدی...")
@@ -261,12 +277,11 @@ def pick_meme(state):
 
         m = random.choice(pool)
 
-        # ذخیره فوری قبل از هر کاری دیگر
         used.add(m["id"])
         state["used_memes"] = sorted(used)[-500:]
         state["last_meme_id"] = m["id"]
         state["last_meme_caption"] = m["caption"]
-        save_state(state)  # ذخیره فوری!
+        save_state(state)
         print(f"میم انتخاب‌شده از: {channel}")
         return m
 
@@ -366,7 +381,6 @@ def send_photo_with_retries(caption, links, image_url):
 
 
 def send(links):
-    # اولویت ۱: کلیپ ارسالی مدیر
     video = get_pending_video()
     if video:
         cap = video.get("caption", "").strip()
@@ -376,9 +390,8 @@ def send(links):
             return
         print("کلیپ ارسال نشد؛ ادامه با میم...")
 
-    # اولویت ۲: میم تازه از کانال‌های منبع
     state = load_state()
-    meme = pick_meme(state)  # حافظه داخل خود pick_meme ذخیره می‌شود
+    meme = pick_meme(state)
 
     if meme and meme.get("caption"):
         caption = f"{meme['caption']}\n\n\n\n{PROXY_BLOCK}"
@@ -428,7 +441,7 @@ def main():
 
     send(latest_links[:MAX_PER_POST])
 
-    state = load_state()  # دوباره بخوان چون pick_meme ممکن است تغییر داده باشد
+    state = load_state()
     state["last_post"] = latest_id
     state["last_time"] = now
     save_state(state)
