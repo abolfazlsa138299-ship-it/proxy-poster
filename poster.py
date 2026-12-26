@@ -27,7 +27,6 @@ WORKER_VIDEO_API = "https://caspian-referral.abolfazl-sa1382-99.workers.dev"
 
 BANNED_SUBSTRINGS = ["proxytalkh", "پروکسی تلخ", "پروکسی‌تلخ", "mtproxy3", "پروکسی mt"]
 
-# امضاهای مدیای متحرک/غیرقابل استفاده — پست دارای این‌ها کامل رد می‌شود
 MEDIA_SIGNATURES = [
     "message_video",
     "message_document",
@@ -40,9 +39,9 @@ MEDIA_SIGNATURES = [
 
 PROXY_BLOCK = """⚡️ <b>پروکسی پرسرعت و ضد فیلتر کاسپین</b>
 
-💡برای اتصال روی دکمه‌های زیر کلیک کنید:
+برای اتصال روی دکمه‌های زیر کلیک کنید:
 
- 🆔 @proxy_caspian"""
+💡 🆔 @proxy_caspian"""
 
 
 def add_brand(secret):
@@ -197,8 +196,6 @@ def truncate_caption(cap, limit=CAPTION_LIMIT):
 
 
 def fetch_memes_from(channel):
-    """فقط پست‌های «عکس + متن» یا «متن خالی»؛
-    ویدیو، گیف، فایل و پیام صوتی با هر امضایی کامل رد می‌شوند"""
     try:
         r = requests.get(
             f"https://t.me/s/{channel}",
@@ -227,7 +224,6 @@ def fetch_memes_from(channel):
         if not re.search(r'(?:tg://proxy|https?://t\.me/proxy)\?', html.unescape(chunk)):
             continue
 
-        # 🔒 فیلر اصلی: هر مدیای متحرک یا فایل = رد کامل
         if any(sig in chunk for sig in MEDIA_SIGNATURES):
             continue
 
@@ -244,7 +240,6 @@ def fetch_memes_from(channel):
         if not cap:
             continue
 
-        # 🔒 عکس فقط از پست‌هایی که واقعاً «عکس» هستند
         image = None
         if "tgme_widget_message_photo" in chunk:
             img = re.search(r"background-image:url\('([^']+)'", chunk)
