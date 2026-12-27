@@ -24,10 +24,10 @@ CAPTION_LIMIT = 850
 
 WORKER_VIDEO_API = "https://caspian-referral.abolfazl-sa1382-99.workers.dev"
 
-BANNED_SUBSTRINGS = ["proxytalkh", "پروکسی تلخ", "پروکسی‌تلخ", "mtproxy3", "پروکسی mt", "forall_proxy"]
+# 🔑 سه سرور ثابتی که همیشه برای ما ارسال می‌شوند
+TARGET_SERVERS = ["nis3.ro", "ronginbari.com", "criterionhumanorh.com"]
 
-# سرورهای مرده — هر لینکی با این نام‌ها کلاً نادیده گرفته می‌شود
-BAD_SERVERS = ["my-miner"]
+BANNED_SUBSTRINGS = ["proxytalkh", "پروکسی تلخ", "پروکسی‌تلخ", "mtproxy3", "پروکسی mt", "forall_proxy"]
 
 MEDIA_SIGNATURES = [
     "message_video",
@@ -101,11 +101,6 @@ def server_of(link):
         return "?"
 
 
-def is_bad(link):
-    s = server_of(link).lower()
-    return any(bad in s for bad in BAD_SERVERS)
-
-
 def fetch_proxy_posts():
     r = requests.get(
         f"https://t.me/s/{SOURCE}",
@@ -136,22 +131,17 @@ def fetch_proxy_posts():
     return posts
 
 
-def pick_hamrah(links):
-    """انتخاب ۳ پروکسی سالم همراه اول:
-    ۱) همه لینک‌های سرورهای مرده (my-miner) حذف می‌شوند
-    ۲) از بقیه، حداکثر ۳ تا انتخاب می‌شود
-    """
-    print(f"این پست {len(links)} لینک دارد.")
-    print("سرورهای پست: " + " | ".join(server_of(l) for l in links))
-
-    good = [l for l in links if not is_bad(l)]
-    print(f"بعد از حذف سرورهای مرده: {len(good)} لینک سالم")
-
-    if not good:
-        print("همه لینک‌ها مرده بودند؛ پست رد شد ❌")
-        return []
-
-    picked = good[:3]
+def find_target_links(posts):
+    """از کل صفحه، لینک هر یک از ۳ سرور هدف را پیدا می‌کند (جدیدترین نسخه)"""
+    found = {}
+    for mid, links in posts:  # از قدیم به جدید — نسخه‌ی جدیدتر جایگزین می‌شود
+        for l in links:
+            s = server_of(l).lower()
+            for t in TARGET_SERVERS:
+                if t in s:
+                    found[t] = l
+    picked = [found[t] for t in TARGET_SERVERS if t in found]
+    print(f"سرورهای هدف پیدا شد: {len(picked)} از {len(TARGET_SERVERS)}")
     print("انتخاب نهایی — سرورها: " + " | ".join(server_of(l) for l in picked))
     return picked
 
@@ -450,7 +440,7 @@ def main():
         print("هیچ پستی پروکسی نداشت.")
         return
 
-    latest_id, latest_links = with_links[-1]
+    latest_id = with_links[-1][0]
     state = load_state()
     last_post = state.get("last_post", 0)
     last_time = state.get("last_time", 0)
@@ -466,22 +456,23 @@ def main():
         print(f"فاصله از پست قبلی کم است ({int(gap_min)} دقیقه)؛ به اجرای بعدی موکول شد.")
         return
 
-    hamrah = pick_hamrah(latest_links)
+    # 🔑 همیشه ۳ سرور ثابت هدف را از کل صفحه پیدا کن و بفرست
+    targets = find_target_links(with_links)
 
-    if not hamrah:
+    if not targets:
         state = load_state()
         state["last_post"] = latest_id
         save_state(state)
-        print(f"پست {latest_id} رد و ثبت شد.")
+        print(f"پست {latest_id} رد شد (هیچ سرور هدفی در صفحه نبود).")
         return
 
-    send(hamrah)
+    send(targets)
 
     state = load_state()
     state["last_post"] = latest_id
     state["last_time"] = now
     save_state(state)
-    print(f"پست {latest_id} با {len(hamrah)} پروکسی (همراه اول‌ها) ارسال شد.")
+    print(f"پست {latest_id} با {len(targets)} پروکسی (سرورهای ثابت هدف) ارسال شد.")
 
 
 if __name__ == "__main__":
