@@ -12,12 +12,12 @@ from urllib.parse import urlparse, parse_qs
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 CHANNEL_ID = os.environ["CHANNEL_ID"]
 
-SOURCE = "PinkProxy"
+SOURCE = "Forall_Proxy"
 MEME_SOURCES = ["ProxyTalkh", "mtproxy3"]
 BRAND = "🚀 پروکسی کاسپین @proxy_caspian"
 JOIN_URL = "https://t.me/proxy_caspian"
-STATE_FILE = "sent_pink.json"
-MAX_PER_POST = 2
+STATE_FILE = "sent_forall.json"
+MAX_PER_POST = 3
 MIN_GAP_MIN = 10
 MEME_SCAN = 40
 MEME_SKIP_NEWEST = 2
@@ -25,7 +25,7 @@ CAPTION_LIMIT = 850
 
 WORKER_VIDEO_API = "https://caspian-referral.abolfazl-sa1382-99.workers.dev"
 
-BANNED_SUBSTRINGS = ["proxytalkh", "پروکسی تلخ", "پروکسی‌تلخ", "mtproxy3", "پروکسی mt"]
+BANNED_SUBSTRINGS = ["proxytalkh", "پروکسی تلخ", "پروکسی‌تلخ", "mtproxy3", "پروکسی mt", "forall_proxy"]
 
 MEDIA_SIGNATURES = [
     "message_video",
@@ -39,9 +39,9 @@ MEDIA_SIGNATURES = [
 
 PROXY_BLOCK = """⚡️ <b>پروکسی پرسرعت و ضد فیلتر کاسپین</b>
 
-💡 برای اتصال روی دکمه‌های زیر کلیک کنید:
+💡برای اتصال روی دکمه‌های زیر کلیک کنید:
 
-🆔 @proxy_caspian"""
+ 🆔 @proxy_caspian"""
 
 
 def add_brand(secret):
