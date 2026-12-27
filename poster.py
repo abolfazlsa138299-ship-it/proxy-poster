@@ -24,8 +24,8 @@ CAPTION_LIMIT = 850
 
 WORKER_VIDEO_API = "https://caspian-referral.abolfazl-sa1382-99.workers.dev"
 
-# 🔑 سه سرور ثابتی که همیشه برای ما ارسال می‌شوند
-TARGET_SERVERS = ["nis3.ro", "ronginbari.com", "criterionhumanorh.com"]
+# سرورهای مرده — این‌ها همیشه حذف می‌شوند
+BAD_SERVERS = ["my-miner"]
 
 BANNED_SUBSTRINGS = ["proxytalkh", "پروکسی تلخ", "پروکسی‌تلخ", "mtproxy3", "پروکسی mt", "forall_proxy"]
 
@@ -83,10 +83,10 @@ def save_state(state):
 
 
 def normalize(link):
-    link = html.unescape(link.strip())
+    link = html.unescape(link.strip()).rstrip(".,")
     q = parse_qs(urlparse(link).query)
     try:
-        server = q["server"][0]
+        server = q["server"][0].rstrip(".")
         port = q["port"][0]
         secret = q["secret"][0]
     except (KeyError, IndexError):
@@ -99,6 +99,11 @@ def server_of(link):
         return parse_qs(urlparse(link).query)["server"][0]
     except Exception:
         return "?"
+
+
+def is_bad(link):
+    s = server_of(link).lower()
+    return any(bad in s for bad in BAD_SERVERS)
 
 
 def fetch_proxy_posts():
@@ -131,19 +136,30 @@ def fetch_proxy_posts():
     return posts
 
 
-def find_target_links(posts):
-    """از کل صفحه، لینک هر یک از ۳ سرور هدف را پیدا می‌کند (جدیدترین نسخه)"""
-    found = {}
-    for mid, links in posts:  # از قدیم به جدید — نسخه‌ی جدیدتر جایگزین می‌شود
-        for l in links:
-            s = server_of(l).lower()
-            for t in TARGET_SERVERS:
-                if t in s:
-                    found[t] = l
-    picked = [found[t] for t in TARGET_SERVERS if t in found]
-    print(f"سرورهای هدف پیدا شد: {len(picked)} از {len(TARGET_SERVERS)}")
-    print("انتخاب نهایی — سرورها: " + " | ".join(server_of(l) for l in picked))
-    return picked
+def pick_links_from_posts(posts):
+    """از جدیدترین به قدیمی‌ترین پست‌ها را چک می‌کند:
+    لینک‌های مرده (my-miner) حذف می‌شوند و از اولین پستی که
+    ۳ لینک سالم دارد، همان ۳ لینک انتخاب می‌شود."""
+    for mid, links in reversed(posts):
+        if not links:
+            continue
+        good = [l for l in links if not is_bad(l)]
+        print(f"پست {mid}: {len(links)} لینک کل | {len(good)} لینک سالم")
+        if len(good) >= 3:
+            picked = good[:3]
+            print("انتخاب نهایی از پست " + str(mid) + " — سرورها: " + " | ".join(server_of(l) for l in picked))
+            return picked
+        elif len(good) > 0:
+            # پست با ۱ یا ۲ لینک سالم — به‌عنوان پشتیبان نگه دار
+            backup = (mid, good[:3])
+    # اگر هیچ پستی ۳ لینک سالم نداشت، از پشتیبان استفاده کن
+    try:
+        backup
+        print("هیچ پستی ۳ لینک سالم نداشت؛ از پشتیبان پست " + str(backup[0]) + " استفاده شد.")
+        return backup[1]
+    except NameError:
+        print("هیچ لینک سالمی در هیچ پستی نبود.")
+        return []
 
 
 def extract_caption(html_fragment):
@@ -456,23 +472,23 @@ def main():
         print(f"فاصله از پست قبلی کم است ({int(gap_min)} دقیقه)؛ به اجرای بعدی موکول شد.")
         return
 
-    # 🔑 همیشه ۳ سرور ثابت هدف را از کل صفحه پیدا کن و بفرست
-    targets = find_target_links(with_links)
-
-    if not targets:
-        state = load_state()
-        state["last_post"] = latest_id
-        save_state(state)
-        print(f"پست {latest_id} رد شد (هیچ سرور هدفی در صفحه نبود).")
-        return
-
-    send(targets)
+    # 🔑 از جدیدترین پست‌ها، اولین پستی که ۳ لینک سالم دارد انتخاب می‌شود
+    picked = pick_links_from_posts(with_links)
 
     state = load_state()
     state["last_post"] = latest_id
+    save_state(state)
+
+    if not picked:
+        print("هیچ لینک سالمی پیدا نشد؛ چیزی ارسال نشد.")
+        return
+
+    send(picked)
+
+    state = load_state()
     state["last_time"] = now
     save_state(state)
-    print(f"پست {latest_id} با {len(targets)} پروکسی (سرورهای ثابت هدف) ارسال شد.")
+    print(f"پست با {len(picked)} پروکسی سالم ارسال شد.")
 
 
 if __name__ == "__main__":
