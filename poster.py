@@ -122,12 +122,17 @@ def fetch_proxy_posts():
 
 
 def pick_hamrah(links):
-    """لینک‌های «همراه اول» = لینک‌های ۳ تا ۵ هر پست (ردیف دومی)"""
+    """انتخاب لینک‌های همراه اول:
+    - اگر پست ۵ لینک یا بیشتر داشت: لینک‌های ۳، ۴ و ۵ (ردیف همراه‌ها)
+    - اگر کمتر داشت: آخرین ۳ لینک
+    """
+    print(f"این پست {len(links)} لینک دارد.")
     if len(links) >= 5:
-        return links[2:5]
-    if len(links) >= 3:
-        return links[-3:]
-    return links
+        picked = links[2:5]
+    else:
+        picked = links[-3:]
+    print(f"انتخاب شد: {len(picked)} لینک (همراه اول‌ها)")
+    return picked
 
 
 def extract_caption(html_fragment):
@@ -441,7 +446,6 @@ def main():
         return
 
     hamrah = pick_hamrah(latest_links)
-    print(f"لینک‌های همراه اول انتخاب شد: {len(hamrah)}")
     send(hamrah)
 
     state = load_state()
