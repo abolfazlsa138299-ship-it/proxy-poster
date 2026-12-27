@@ -24,7 +24,6 @@ CAPTION_LIMIT = 850
 
 WORKER_VIDEO_API = "https://caspian-referral.abolfazl-sa1382-99.workers.dev"
 
-# سرورهای مرده — این‌ها همیشه حذف می‌شوند
 BAD_SERVERS = ["my-miner"]
 
 BANNED_SUBSTRINGS = ["proxytalkh", "پروکسی تلخ", "پروکسی‌تلخ", "mtproxy3", "پروکسی mt", "forall_proxy"]
@@ -38,6 +37,9 @@ MEDIA_SIGNATURES = [
     "message_animation",
     "<video",
 ]
+
+# هم لینک‌های MTProto و هم SOCKS را می‌گیرد
+LINK_RE = r'(?:tg://(?:proxy|socks)|https?://t\.me/(?:proxy|socks))\?[^\s"\'<>]+'
 
 PROXY_BLOCK = """⚡️ <b>پروکسی پرسرعت و ضد فیلتر کاسپین</b>
 
@@ -84,12 +86,24 @@ def save_state(state):
 
 def normalize(link):
     link = html.unescape(link.strip()).rstrip(".,")
+    low = link.lower()
     q = parse_qs(urlparse(link).query)
     try:
         server = q["server"][0].rstrip(".")
         port = q["port"][0]
-        secret = q["secret"][0]
     except (KeyError, IndexError):
+        return None
+    if "socks" in low:
+        out = f"https://t.me/socks?server={server}&port={port}"
+        user = q.get("user", [None])[0]
+        pw = q.get("pass", [None])[0]
+        if user:
+            out += f"&user={user}"
+        if pw:
+            out += f"&pass={pw}"
+        return out
+    secret = q.get("secret", [None])[0]
+    if not secret:
         return None
     return f"https://t.me/proxy?server={server}&port={port}&secret={add_brand(secret)}"
 
@@ -126,7 +140,7 @@ def fetch_proxy_posts():
             continue
         seen.add(mid)
         chunk = parts[i + 1]
-        raw = re.findall(r'(?:tg://proxy|https?://t\.me/proxy)\?[^\s"\'<>]+', chunk)
+        raw = re.findall(LINK_RE, chunk)
         links = []
         for item in raw:
             n = normalize(item)
@@ -137,9 +151,8 @@ def fetch_proxy_posts():
 
 
 def pick_links_from_posts(posts):
-    """از جدیدترین به قدیمی‌ترین پست‌ها را چک می‌کند:
-    لینک‌های مرده (my-miner) حذف می‌شوند و از اولین پستی که
-    ۳ لینک سالم دارد، همان ۳ لینک انتخاب می‌شود."""
+    """از جدیدترین به قدیمی‌ترین: اولین پستی که ۳ لینک سالم دارد انتخاب می‌شود
+    (my-miner ها همیشه حذف)"""
     for mid, links in reversed(posts):
         if not links:
             continue
@@ -149,17 +162,8 @@ def pick_links_from_posts(posts):
             picked = good[:3]
             print("انتخاب نهایی از پست " + str(mid) + " — سرورها: " + " | ".join(server_of(l) for l in picked))
             return picked
-        elif len(good) > 0:
-            # پست با ۱ یا ۲ لینک سالم — به‌عنوان پشتیبان نگه دار
-            backup = (mid, good[:3])
-    # اگر هیچ پستی ۳ لینک سالم نداشت، از پشتیبان استفاده کن
-    try:
-        backup
-        print("هیچ پستی ۳ لینک سالم نداشت؛ از پشتیبان پست " + str(backup[0]) + " استفاده شد.")
-        return backup[1]
-    except NameError:
-        print("هیچ لینک سالمی در هیچ پستی نبود.")
-        return []
+    print("هیچ پستی ۳ لینک سالم نداشت.")
+    return []
 
 
 def extract_caption(html_fragment):
@@ -260,7 +264,7 @@ def fetch_memes_from(channel):
         seen.add(mid)
         chunk = parts[i + 1]
 
-        if not re.search(r'(?:tg://proxy|https?://t\.me/proxy)\?', html.unescape(chunk)):
+        if not re.search(LINK_RE, html.unescape(chunk)):
             continue
 
         if any(sig in chunk for sig in MEDIA_SIGNATURES):
@@ -472,7 +476,6 @@ def main():
         print(f"فاصله از پست قبلی کم است ({int(gap_min)} دقیقه)؛ به اجرای بعدی موکول شد.")
         return
 
-    # 🔑 از جدیدترین پست‌ها، اولین پستی که ۳ لینک سالم دارد انتخاب می‌شود
     picked = pick_links_from_posts(with_links)
 
     state = load_state()
