@@ -26,6 +26,9 @@ WORKER_VIDEO_API = "https://caspian-referral.abolfazl-sa1382-99.workers.dev"
 
 BANNED_SUBSTRINGS = ["proxytalkh", "پروکسی تلخ", "پروکسی‌تلخ", "mtproxy3", "پروکسی mt", "forall_proxy"]
 
+# سرورهای مرده — هر لینکی با این نام‌ها کلاً نادیده گرفته می‌شود
+BAD_SERVERS = ["my-miner"]
+
 MEDIA_SIGNATURES = [
     "message_video",
     "message_document",
@@ -98,6 +101,11 @@ def server_of(link):
         return "?"
 
 
+def is_bad(link):
+    s = server_of(link).lower()
+    return any(bad in s for bad in BAD_SERVERS)
+
+
 def fetch_proxy_posts():
     r = requests.get(
         f"https://t.me/s/{SOURCE}",
@@ -129,24 +137,23 @@ def fetch_proxy_posts():
 
 
 def pick_hamrah(links):
-    """انتخاب پروکسی‌های همراه اول:
-    - ۵ لینک یا بیشتر: لینک‌های ۳، ۴ و ۵ (ردیف همراه‌ها)
-    - ۳ یا ۴ لینک: آخرین ۳ لینک
-    - کمتر از ۳ لینک: پست رد می‌شود (پروکسی‌های «جدید» مرده‌اند)
+    """انتخاب ۳ پروکسی سالم همراه اول:
+    ۱) همه لینک‌های سرورهای مرده (my-miner) حذف می‌شوند
+    ۲) از بقیه، حداکثر ۳ تا انتخاب می‌شود
     """
     print(f"این پست {len(links)} لینک دارد.")
-    servers = [server_of(l) for l in links]
-    print("سرورهای پست: " + " | ".join(servers))
-    if len(links) >= 5:
-        picked = links[2:5]
-        print("انتخاب: لینک‌های ۳ تا ۵ (ردیف همراه اول) ✅")
-        return picked
-    if len(links) >= 3:
-        picked = links[-3:]
-        print("انتخاب: آخرین ۳ لینک ✅")
-        return picked
-    print("پست کمتر از ۳ لینک دارد؛ رد شد (پروکسی‌های مرده) ❌")
-    return []
+    print("سرورهای پست: " + " | ".join(server_of(l) for l in links))
+
+    good = [l for l in links if not is_bad(l)]
+    print(f"بعد از حذف سرورهای مرده: {len(good)} لینک سالم")
+
+    if not good:
+        print("همه لینک‌ها مرده بودند؛ پست رد شد ❌")
+        return []
+
+    picked = good[:3]
+    print("انتخاب نهایی — سرورها: " + " | ".join(server_of(l) for l in picked))
+    return picked
 
 
 def extract_caption(html_fragment):
@@ -462,7 +469,6 @@ def main():
     hamrah = pick_hamrah(latest_links)
 
     if not hamrah:
-        # پست رد شد؛ ثبتش کن که دوباره پردازش نشود
         state = load_state()
         state["last_post"] = latest_id
         save_state(state)
