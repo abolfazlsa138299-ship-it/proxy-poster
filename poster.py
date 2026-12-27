@@ -91,6 +91,13 @@ def normalize(link):
     return f"https://t.me/proxy?server={server}&port={port}&secret={add_brand(secret)}"
 
 
+def server_of(link):
+    try:
+        return parse_qs(urlparse(link).query)["server"][0]
+    except Exception:
+        return "?"
+
+
 def fetch_proxy_posts():
     r = requests.get(
         f"https://t.me/s/{SOURCE}",
@@ -122,17 +129,24 @@ def fetch_proxy_posts():
 
 
 def pick_hamrah(links):
-    """انتخاب لینک‌های همراه اول:
-    - اگر پست ۵ لینک یا بیشتر داشت: لینک‌های ۳، ۴ و ۵ (ردیف همراه‌ها)
-    - اگر کمتر داشت: آخرین ۳ لینک
+    """انتخاب پروکسی‌های همراه اول:
+    - ۵ لینک یا بیشتر: لینک‌های ۳، ۴ و ۵ (ردیف همراه‌ها)
+    - ۳ یا ۴ لینک: آخرین ۳ لینک
+    - کمتر از ۳ لینک: پست رد می‌شود (پروکسی‌های «جدید» مرده‌اند)
     """
     print(f"این پست {len(links)} لینک دارد.")
+    servers = [server_of(l) for l in links]
+    print("سرورهای پست: " + " | ".join(servers))
     if len(links) >= 5:
         picked = links[2:5]
-    else:
+        print("انتخاب: لینک‌های ۳ تا ۵ (ردیف همراه اول) ✅")
+        return picked
+    if len(links) >= 3:
         picked = links[-3:]
-    print(f"انتخاب شد: {len(picked)} لینک (همراه اول‌ها)")
-    return picked
+        print("انتخاب: آخرین ۳ لینک ✅")
+        return picked
+    print("پست کمتر از ۳ لینک دارد؛ رد شد (پروکسی‌های مرده) ❌")
+    return []
 
 
 def extract_caption(html_fragment):
@@ -446,6 +460,15 @@ def main():
         return
 
     hamrah = pick_hamrah(latest_links)
+
+    if not hamrah:
+        # پست رد شد؛ ثبتش کن که دوباره پردازش نشود
+        state = load_state()
+        state["last_post"] = latest_id
+        save_state(state)
+        print(f"پست {latest_id} رد و ثبت شد.")
+        return
+
     send(hamrah)
 
     state = load_state()
