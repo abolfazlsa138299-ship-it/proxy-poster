@@ -17,7 +17,6 @@ MEME_SOURCES = ["ProxyTalkh", "mtproxy3"]
 BRAND = "🚀 پروکسی کاسپین @proxy_caspian"
 JOIN_URL = "https://t.me/proxy_caspian"
 STATE_FILE = "sent_forall.json"
-MAX_PER_POST = 3
 MIN_GAP_MIN = 10
 MEME_SCAN = 40
 MEME_SKIP_NEWEST = 2
@@ -41,7 +40,7 @@ PROXY_BLOCK = """⚡️ <b>پروکسی پرسرعت و ضد فیلتر کاسپ
 
 💡برای اتصال روی دکمه‌های زیر کلیک کنید:
 
- 🆔 @proxy_caspian"""
+🆔 @proxy_caspian"""
 
 
 def add_brand(secret):
@@ -68,12 +67,11 @@ def load_state():
             data.setdefault("used_memes", [])
             data.setdefault("last_post", 0)
             data.setdefault("last_time", 0)
-            data.setdefault("last_meme_id", "")
             data.setdefault("last_meme_caption", "")
             return data
-        return {"last_post": 0, "last_time": 0, "used_memes": [], "last_meme_id": "", "last_meme_caption": ""}
+        return {"last_post": 0, "last_time": 0, "used_memes": [], "last_meme_caption": ""}
     except Exception:
-        return {"last_post": 0, "last_time": 0, "used_memes": [], "last_meme_id": "", "last_meme_caption": ""}
+        return {"last_post": 0, "last_time": 0, "used_memes": [], "last_meme_caption": ""}
 
 
 def save_state(state):
@@ -121,6 +119,15 @@ def fetch_proxy_posts():
                 links.append(n)
         posts.append((mid, links))
     return posts
+
+
+def pick_hamrah(links):
+    """لینک‌های «همراه اول» = لینک‌های ۳ تا ۵ هر پست (ردیف دومی)"""
+    if len(links) >= 5:
+        return links[2:5]
+    if len(links) >= 3:
+        return links[-3:]
+    return links
 
 
 def extract_caption(html_fragment):
@@ -274,7 +281,6 @@ def pick_meme(state):
 
         used.add(m["id"])
         state["used_memes"] = sorted(used)[-500:]
-        state["last_meme_id"] = m["id"]
         state["last_meme_caption"] = m["caption"]
         save_state(state)
         print(f"میم انتخاب‌شده از: {channel}")
@@ -434,13 +440,15 @@ def main():
         print(f"فاصله از پست قبلی کم است ({int(gap_min)} دقیقه)؛ به اجرای بعدی موکول شد.")
         return
 
-    send(latest_links[:MAX_PER_POST])
+    hamrah = pick_hamrah(latest_links)
+    print(f"لینک‌های همراه اول انتخاب شد: {len(hamrah)}")
+    send(hamrah)
 
     state = load_state()
     state["last_post"] = latest_id
     state["last_time"] = now
     save_state(state)
-    print(f"پست {latest_id} با {min(len(latest_links), MAX_PER_POST)} پروکسی ارسال شد.")
+    print(f"پست {latest_id} با {len(hamrah)} پروکسی (همراه اول‌ها) ارسال شد.")
 
 
 if __name__ == "__main__":
