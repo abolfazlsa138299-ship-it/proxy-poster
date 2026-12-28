@@ -7,7 +7,7 @@ import base64
 import time
 import random
 import requests
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, unquote
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 CHANNEL_ID = os.environ["CHANNEL_ID"]
@@ -38,7 +38,6 @@ MEDIA_SIGNATURES = [
     "<video",
 ]
 
-# هم لینک‌های MTProto و هم SOCKS را می‌گیرد
 LINK_RE = r'(?:tg://(?:proxy|socks)|https?://t\.me/(?:proxy|socks))\?[^\s"\'<>]+'
 
 PROXY_BLOCK = """⚡️ <b>پروکسی پرسرعت و ضد فیلتر کاسپین</b>
@@ -108,6 +107,26 @@ def normalize(link):
     return f"https://t.me/proxy?server={server}&port={port}&secret={add_brand(secret)}"
 
 
+def extract_button_links(chunk):
+    """دکمه‌های شیشه‌ای را از data-params استخراج و دیکد می‌کند"""
+    out = []
+    for m in re.findall(r'data-params="([^"]+)"', chunk):
+        try:
+            raw = html.unescape(m)
+            # data-params معمولاً JSON کد شده است: {"url": "t.me/proxy?..."}
+            data = json.loads(raw)
+            u = data.get("url", "")
+            if u:
+                if u.startswith("t.me/"):
+                    u = "https://" + u
+                n = normalize(u)
+                if n:
+                    out.append(n)
+        except Exception:
+            continue
+    return out
+
+
 def server_of(link):
     try:
         return parse_qs(urlparse(link).query)["server"][0]
@@ -140,19 +159,26 @@ def fetch_proxy_posts():
             continue
         seen.add(mid)
         chunk = parts[i + 1]
-        raw = re.findall(LINK_RE, chunk)
         links = []
+
+        # ۱) لینک‌های داخل متن پیام
+        raw = re.findall(LINK_RE, chunk)
         for item in raw:
             n = normalize(item)
             if n and n not in links:
                 links.append(n)
+
+        # ۲) دکمه‌های شیشه‌ای (data-params)
+        for n in extract_button_links(chunk):
+            if n not in links:
+                links.append(n)
+
         posts.append((mid, links))
     return posts
 
 
 def pick_links_from_posts(posts):
-    """از جدیدترین به قدیمی‌ترین: اولین پستی که ۳ لینک سالم دارد انتخاب می‌شود
-    (my-miner ها همیشه حذف)"""
+    """از جدیدترین به قدیمی‌ترین: اولین پستی که ۳ لینک سالم دارد"""
     for mid, links in reversed(posts):
         if not links:
             continue
@@ -264,7 +290,8 @@ def fetch_memes_from(channel):
         seen.add(mid)
         chunk = parts[i + 1]
 
-        if not re.search(LINK_RE, html.unescape(chunk)):
+        has_link = bool(re.search(LINK_RE, html.unescape(chunk))) or bool(re.search(r'data-params="[^"]*proxy[^"]*"', chunk))
+        if not has_link:
             continue
 
         if any(sig in chunk for sig in MEDIA_SIGNATURES):
