@@ -7,7 +7,7 @@ import base64
 import time
 import random
 import requests
-from urllib.parse import urlparse, parse_qs, unquote
+from urllib.parse import urlparse, parse_qs
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 CHANNEL_ID = os.environ["CHANNEL_ID"]
@@ -23,8 +23,6 @@ MEME_SKIP_NEWEST = 2
 CAPTION_LIMIT = 850
 
 WORKER_VIDEO_API = "https://caspian-referral.abolfazl-sa1382-99.workers.dev"
-
-BAD_SERVERS = ["my-miner"]
 
 BANNED_SUBSTRINGS = ["proxytalkh", "پروکسی تلخ", "پروکسی‌تلخ", "mtproxy3", "پروکسی mt", "forall_proxy"]
 
@@ -42,9 +40,9 @@ LINK_RE = r'(?:tg://(?:proxy|socks)|https?://t\.me/(?:proxy|socks))\?[^\s"\'<>]+
 
 PROXY_BLOCK = """⚡️ <b>پروکسی پرسرعت و ضد فیلتر کاسپین</b>
 
-💡برای اتصال روی دکمه‌های زیر کلیک کنید:
+برای اتصال روی دکمه‌های زیر کلیک کنید:
 
-🆔 @proxy_caspian"""
+💡 🆔 @proxy_caspian"""
 
 
 def add_brand(secret):
@@ -107,39 +105,19 @@ def normalize(link):
     return f"https://t.me/proxy?server={server}&port={port}&secret={add_brand(secret)}"
 
 
-def extract_button_links(chunk):
-    """دکمه‌های شیشه‌ای را از data-params استخراج و دیکد می‌کند"""
-    out = []
-    for m in re.findall(r'data-params="([^"]+)"', chunk):
-        try:
-            raw = html.unescape(m)
-            # data-params معمولاً JSON کد شده است: {"url": "t.me/proxy?..."}
-            data = json.loads(raw)
-            u = data.get("url", "")
-            if u:
-                if u.startswith("t.me/"):
-                    u = "https://" + u
-                n = normalize(u)
-                if n:
-                    out.append(n)
-        except Exception:
-            continue
-    return out
-
-
-def server_of(link):
+def get_fixed_links():
+    """لینک‌های همراه ذخیره‌شده توسط مدیر را از Worker می‌خواند"""
     try:
-        return parse_qs(urlparse(link).query)["server"][0]
-    except Exception:
-        return "?"
-
-
-def is_bad(link):
-    s = server_of(link).lower()
-    return any(bad in s for bad in BAD_SERVERS)
+        r = requests.get(f"{WORKER_VIDEO_API}/fixedlinks", timeout=20)
+        data = r.json()
+        return data if isinstance(data, list) else []
+    except Exception as e:
+        print(f"خطا در دریافت لینک‌های همراه: {e}")
+        return []
 
 
 def fetch_proxy_posts():
+    """فقط برای تشخیص پست جدید منبع استفاده می‌شود (لینک‌هایش دیگر مهم نیست)"""
     r = requests.get(
         f"https://t.me/s/{SOURCE}",
         timeout=30,
@@ -159,37 +137,14 @@ def fetch_proxy_posts():
             continue
         seen.add(mid)
         chunk = parts[i + 1]
-        links = []
-
-        # ۱) لینک‌های داخل متن پیام
         raw = re.findall(LINK_RE, chunk)
+        links = []
         for item in raw:
             n = normalize(item)
             if n and n not in links:
                 links.append(n)
-
-        # ۲) دکمه‌های شیشه‌ای (data-params)
-        for n in extract_button_links(chunk):
-            if n not in links:
-                links.append(n)
-
         posts.append((mid, links))
     return posts
-
-
-def pick_links_from_posts(posts):
-    """از جدیدترین به قدیمی‌ترین: اولین پستی که ۳ لینک سالم دارد"""
-    for mid, links in reversed(posts):
-        if not links:
-            continue
-        good = [l for l in links if not is_bad(l)]
-        print(f"پست {mid}: {len(links)} لینک کل | {len(good)} لینک سالم")
-        if len(good) >= 3:
-            picked = good[:3]
-            print("انتخاب نهایی از پست " + str(mid) + " — سرورها: " + " | ".join(server_of(l) for l in picked))
-            return picked
-    print("هیچ پستی ۳ لینک سالم نداشت.")
-    return []
 
 
 def extract_caption(html_fragment):
@@ -290,8 +245,7 @@ def fetch_memes_from(channel):
         seen.add(mid)
         chunk = parts[i + 1]
 
-        has_link = bool(re.search(LINK_RE, html.unescape(chunk))) or bool(re.search(r'data-params="[^"]*proxy[^"]*"', chunk))
-        if not has_link:
+        if not re.search(LINK_RE, html.unescape(chunk)):
             continue
 
         if any(sig in chunk for sig in MEDIA_SIGNATURES):
@@ -503,22 +457,25 @@ def main():
         print(f"فاصله از پست قبلی کم است ({int(gap_min)} دقیقه)؛ به اجرای بعدی موکول شد.")
         return
 
-    picked = pick_links_from_posts(with_links)
+    # 🔑 لینک‌های همراه ذخیره‌شده توسط مدیر
+    fixed = get_fixed_links()
+    print(f"لینک‌های همراه ذخیره‌شده: {len(fixed)}")
 
     state = load_state()
     state["last_post"] = latest_id
     save_state(state)
 
-    if not picked:
-        print("هیچ لینک سالمی پیدا نشد؛ چیزی ارسال نشد.")
+    if not fixed:
+        print("هیچ لینک همراهی ثبت نشده؛ چیزی ارسال نشد.")
+        print("⚠️ از پنل مدیریت ربات، «🔗 مدیریت پروکسی‌های همراه» لینک‌ها را ثبت کنید.")
         return
 
-    send(picked)
+    send(fixed)
 
     state = load_state()
     state["last_time"] = now
     save_state(state)
-    print(f"پست با {len(picked)} پروکسی سالم ارسال شد.")
+    print(f"پست با {len(fixed)} لینک همراه ارسال شد.")
 
 
 if __name__ == "__main__":
